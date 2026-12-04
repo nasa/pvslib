@@ -1,0 +1,329 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%  Soundness of syntactic anti-unification via ancestor?  %%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+% Second proof of the soundness of the algorithm antiunify of the theory
+% antiunif, based on the invariant ancestor? of the C-anti-unification
+% development (theory antiunif_C of the C-anti-unification-in-PVS repository).
+% Instead of the global preservation lemmas of antiunif, the proof uses:
+%  - one-step predicates (new_conf?, lbls_new?, vars_kept?, sol_lbls?)
+%    established for each inference rule,
+%  - the invariant ancestor?, composed backward with one step
+%    (ancestor_step), and
+%  - the lifting of the generalization property gen_conf? per rule
+%    (gen_step_DecF, gen_step_DecP, gen_step_Synt, gen_step_Solve).
+% The theory antiunif is not modified.
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+antiunif_ancestor: THEORY
+BEGIN
+
+  IMPORTING antiunif,
+            structures@more_list_props[(basic_sub)]
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Auxiliary facts on substitutions %%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% (taken from the extended first_order_substitution of the C-development)
+
+subs_cons_term : LEMMA
+  FORALL (sigma : sub, X : variable, t, u : first_order_term) :
+    subs(cons((X, t), sigma))(u) = subs((X, t), subs(sigma)(u))
+
+subs_cons_variable : LEMMA
+  FORALL (sigma : sub, X, Y : variable, t : first_order_term) :
+    subs(cons((X, t), sigma))(Y) = subs((X, t), subs(sigma)(Y))
+
+different_variable_is_preserved : LEMMA
+  FORALL (X, Y : variable, s, t : first_order_term) :
+    member(Y, vars(t)) AND NOT X = Y IMPLIES member(Y, vars(subs((X, s), t)))
+
+supset_dom_cons : LEMMA
+  FORALL (sigma : sub, X : variable, t : first_order_term) :
+    supset_dom(cons((X, t), sigma)) = add(X, supset_dom(sigma))
+
+img_cons_vars : LEMMA
+  FORALL (sigma : sub, X, Y : variable, t : first_order_term) :
+    nice?(cons((X, t), sigma)) AND member(Y, vars(img(sigma))) AND Y /= X IMPLIES
+      member(Y, vars(img(cons((X, t), sigma))))
+
+nice_cons_fix : LEMMA
+  FORALL (X : variable, t : first_order_term, s : sub) :
+    nice?(cons((X, t), s)) IMPLIES subs(cons((X, t), s))(t) = t
+
+% the AUT located by rep_AUT_in is a repetition of the first AUT
+rep_AUT_in_repeated : LEMMA
+  FORALL (leq: (first_AUT_repeated?)) : repeated_AUT?(car(leq), rep_AUT_in(leq))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Auxiliary facts on variables %%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% variables of a term of a finite set of terms are variables of the set
+vars_term_subset : LEMMA
+  FORALL (t : first_order_term, fin_set_t : finite_set[first_order_term]) :
+    member(t, fin_set_t) IMPLIES subset?(vars(t), vars(fin_set_t))
+
+% variables of applications and pairs
+vars_app_term : LEMMA
+  FORALL (u : first_order_term) : app?(u) IMPLIES vars(u) = vars(arg(u))
+
+vars_pair_term : LEMMA
+  FORALL (u : first_order_term) : pair?(u) IMPLIES vars(u) = union(vars(term1(u)), vars(term2(u)))
+
+% The variables in an AUT are those occurring in its lhs and rhs terms.
+vars_AUT : LEMMA
+  FORALL (eq : AUT) : vars(eq) = union(vars(eq`lhs), vars(eq`rhs))
+
+vars_makeAUT : LEMMA
+  FORALL (l, r : Term, x : variable) : vars(makeAUT(l, r, x)) = union(vars(l), vars(r))
+
+labels_cons : LEMMA
+  FORALL (eq : AUT, leq : list[AUT]) : labels(cons(eq, leq)) = add(eq`label, labels(leq))
+
+vars_cons : LEMMA
+  FORALL (eq : AUT, leq : list[AUT]) : vars(cons(eq, leq)) = vars(eq) ∪ vars(leq)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% One-step predicates %%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% The unsolved labels of n are unsolved labels of c or labels fresh for c
+lbls_new?(c, n : (validConfiguration?)) : bool =
+  FORALL (x : variable) : member(x, labels(n`unsolved)) IMPLIES
+    (member(x, labels(c`unsolved)) OR NOT member(x, vars(c)))
+
+% The variables of c that are not unsolved labels of c are variables of n
+vars_kept?(c, n : (validConfiguration?)) : bool =
+  FORALL (y : variable) :
+    member(y, vars(c)) AND NOT member(y, labels(c`unsolved)) IMPLIES member(y, vars(n))
+
+% sufficient conditions for vars_kept?
+vars_kept_suff : LEMMA
+  FORALL (c : (validConfiguration?) | cons?(c`unsolved), n : (validConfiguration?)) :
+    subset?(labels(c`solved), labels(n`solved)) AND
+    subset?(vars(c`solved), vars(n`solved)) AND
+    subset?(vars(cdr(c`unsolved)), vars(n`unsolved)) AND
+    subset?(vars(car(c`unsolved)),
+            union(union(vars(n`unsolved), vars(n`solved)), vars(img(n`substitution)))) AND
+    (n`substitution = c`substitution OR
+     EXISTS (t : first_order_term) :
+       n`substitution = cons((car(c`unsolved)`label, t), c`substitution))
+    IMPLIES vars_kept?(c, n)
+
+% The labels of the solved AUTs of n are labels of AUTs of c
+sol_lbls?(c, n : (validConfiguration?)) : bool =
+  FORALL (x : variable) : member(x, labels(n`solved)) IMPLIES
+    member(x, labels(append(c`unsolved, c`solved)))
+
+% n is obtained from c by one step: the solved AUTs of c are kept, and the
+% substitution of n is that of c, possibly extended at the head by a binding
+% of the label of the first unsolved AUT of c (to the label of a repeated
+% solved AUT of c, if this AUT is in solved form)
+new_conf?(c : {c : (validConfiguration?) | cons?(c`unsolved)},
+          n : (validConfiguration?)) : bool =
+  (FORALL (eq1 : AUT) : member(eq1, c`solved) IMPLIES member(eq1, n`solved)) AND
+  (n`substitution = c`substitution OR
+   EXISTS (t : first_order_term) :
+     n`substitution = cons((car(c`unsolved)`label, t), c`substitution) AND
+     (NOT match_Sol?(car(c`unsolved)) OR
+      EXISTS (seq : AUT) : member(seq, c`solved) AND t = variable(seq`label) AND
+                           repeated_AUT?(car(c`unsolved), seq)))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Prefixes of substitutions %%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% extending a substitution at the head by a binding of a nice substitution
+% gives a nice prefix
+prefix_cons_nice : LEMMA
+  FORALL (n, nc : (validConfiguration?), theta1 : (nice?), X : variable,
+          t : first_order_term, s : sub) :
+    n`substitution = cons((X, t), s) AND nc`substitution = append(theta1, n`substitution)
+    IMPLIES nice?(append(theta1, cons((X, t), null)))
+
+% the decomposition step keeping track of variables V not bound by the prefix
+new_conf_sub_prefix_vars : LEMMA
+  FORALL (c : (validConfiguration?) | cons?(c`unsolved),
+          n, nc : (validConfiguration?), theta1 : (nice?), V : finite_set[variable]) :
+    new_conf?(c, n) AND nc`substitution = append(theta1, n`substitution) AND
+    disjoint?(supset_dom(theta1), V) AND disjoint?(V, labels(c`unsolved))
+    IMPLIES
+    EXISTS (theta : (nice?)) :
+      nc`substitution = append(theta, c`substitution) AND disjoint?(supset_dom(theta), V)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% The ancestor invariant %%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% c is an ancestor of the configuration nc
+ancestor?(c, nc : (validConfiguration?)) : bool =
+  EXISTS (theta : (nice?)) :
+    nc`substitution = append(theta, c`substitution) AND
+    disjoint?(supset_dom(theta), difference(vars(c), labels(c`unsolved))) AND
+    (FORALL (x : variable) : member(x, labels(nc`solved)) IMPLIES
+       (member(x, labels(append(c`unsolved, c`solved))) OR NOT member(x, vars(c)))) AND
+    (FORALL (eq : AUT) : member(eq, c`solved) IMPLIES member(eq, nc`solved))
+
+ancestor_refl : LEMMA
+  FORALL (c : (validConfiguration?)) : ancestor?(c, c)
+
+% an ancestor of nc obtained by one step from c gives the ancestor c of nc
+ancestor_step : LEMMA
+  FORALL (c : (validConfiguration?) | cons?(c`unsolved), n, nc : (validConfiguration?)) :
+    new_conf?(c, n) AND lbls_new?(c, n) AND vars_kept?(c, n) AND sol_lbls?(c, n) AND
+    ancestor?(n, nc)
+    IMPLIES ancestor?(c, nc)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% The generalization property %%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% The final configuration nc generalizes the AUTs of c through its
+% substitution and the left- and right-hand side substitutions of its solved part
+gen_conf?(c, nc : (validConfiguration?)) : bool =
+  FORALL (eq : AUT) : (member(eq, c`unsolved) OR member(eq, c`solved)) IMPLIES
+    subs(append(build_subs_left(nc`solved), nc`substitution))(eq`label) = eq`lhs AND
+    subs(append(build_subs_right(nc`solved), nc`substitution))(eq`label) = eq`rhs
+
+gen_conf_refl : LEMMA
+  FORALL (nc : (normal_configuration?)) : gen_conf?(nc, nc)
+
+% generalization of the AUTs of c from that of the AUTs of n and of the first AUT of c
+gen_conf_step : LEMMA
+  FORALL (c : (validConfiguration?) | cons?(c`unsolved), n, nc : (validConfiguration?)) :
+    (FORALL (eq : AUT) :
+       (member(eq, c`unsolved) OR member(eq, c`solved)) AND eq /= car(c`unsolved) IMPLIES
+         (member(eq, n`unsolved) OR member(eq, n`solved))) AND
+    gen_conf?(n, nc) AND
+    subs(append(build_subs_left(nc`solved), nc`substitution))(car(c`unsolved)`label) =
+         car(c`unsolved)`lhs AND
+    subs(append(build_subs_right(nc`solved), nc`substitution))(car(c`unsolved)`label) =
+         car(c`unsolved)`rhs
+    IMPLIES gen_conf?(c, nc)
+
+% a label bound at the head of n is mapped by an extension of the substitution of n
+% as the term it is bound to
+subs_bind : LEMMA
+  FORALL (n, nc : (validConfiguration?), theta1 : (nice?), X : variable,
+          t : first_order_term, s : sub) :
+    n`substitution = cons((X, t), s) AND nc`substitution = append(theta1, n`substitution)
+    IMPLIES subs(nc`substitution)(X) = subs(nc`substitution)(t)
+
+% a term fixed by the substitution of n whose variables are variables of n other
+% than labels of AUTs of n is fixed by the final substitutions of a configuration
+% of which n is an ancestor
+term_fixed : LEMMA
+  FORALL (n, nc : (validConfiguration?), theta1 : (nice?), u : first_order_term) :
+    nc`substitution = append(theta1, n`substitution) AND
+    disjoint?(supset_dom(theta1), difference(vars(n), labels(n`unsolved))) AND
+    (FORALL (x : variable) : member(x, labels(nc`solved)) IMPLIES
+       (member(x, labels(append(n`unsolved, n`solved))) OR NOT member(x, vars(n)))) AND
+    subset?(vars(u), vars(n)) AND disjoint?(vars(u), labels(append(n`unsolved, n`solved))) AND
+    subs(n`substitution)(u) = u
+    IMPLIES
+    subs(append(build_subs_left(nc`solved), nc`substitution))(u) = u AND
+    subs(append(build_subs_right(nc`solved), nc`substitution))(u) = u
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Decompose-Function (DecF) %%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+new_conf_DecF : LEMMA
+  FORALL (c : (match_DecF_conf?)) : new_conf?(c, DecF(c))
+
+lbls_new_DecF : LEMMA
+  FORALL (c : (match_DecF_conf?)) : lbls_new?(c, DecF(c))
+
+vars_kept_DecF : LEMMA
+  FORALL (c : (match_DecF_conf?)) : vars_kept?(c, DecF(c))
+
+sol_lbls_DecF : LEMMA
+  FORALL (c : (match_DecF_conf?)) : sol_lbls?(c, DecF(c))
+
+gen_step_DecF : LEMMA
+  FORALL (c : (match_DecF_conf?), nc : (validConfiguration?)) :
+    ancestor?(DecF(c), nc) AND gen_conf?(DecF(c), nc) IMPLIES gen_conf?(c, nc)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Decompose-Pairs (DecP) %%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+new_conf_DecP : LEMMA
+  FORALL (c : (match_DecP_conf?)) : new_conf?(c, DecP(c))
+
+lbls_new_DecP : LEMMA
+  FORALL (c : (match_DecP_conf?)) : lbls_new?(c, DecP(c))
+
+vars_kept_DecP : LEMMA
+  FORALL (c : (match_DecP_conf?)) : vars_kept?(c, DecP(c))
+
+sol_lbls_DecP : LEMMA
+  FORALL (c : (match_DecP_conf?)) : sol_lbls?(c, DecP(c))
+
+gen_step_DecP : LEMMA
+  FORALL (c : (match_DecP_conf?), nc : (validConfiguration?)) :
+    ancestor?(DecP(c), nc) AND gen_conf?(DecP(c), nc) IMPLIES gen_conf?(c, nc)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Syntactic rule (Synt) %%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+new_conf_Synt : LEMMA
+  FORALL (c : (match_Synt_conf?)) : new_conf?(c, Synt(c))
+
+lbls_new_Synt : LEMMA
+  FORALL (c : (match_Synt_conf?)) : lbls_new?(c, Synt(c))
+
+vars_kept_Synt : LEMMA
+  FORALL (c : (match_Synt_conf?)) : vars_kept?(c, Synt(c))
+
+sol_lbls_Synt : LEMMA
+  FORALL (c : (match_Synt_conf?)) : sol_lbls?(c, Synt(c))
+
+gen_step_Synt : LEMMA
+  FORALL (c : (match_Synt_conf?), nc : (validConfiguration?)) :
+    ancestor?(Synt(c), nc) AND gen_conf?(Synt(c), nc) IMPLIES gen_conf?(c, nc)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Solve rules (SolR, SolNR) %%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+new_conf_Solve : LEMMA
+  FORALL (c : (match_Sol_conf?)) : new_conf?(c, Solve(c))
+
+lbls_new_Solve : LEMMA
+  FORALL (c : (match_Sol_conf?)) : lbls_new?(c, Solve(c))
+
+vars_kept_Solve : LEMMA
+  FORALL (c : (match_Sol_conf?)) : vars_kept?(c, Solve(c))
+
+sol_lbls_Solve : LEMMA
+  FORALL (c : (match_Sol_conf?)) : sol_lbls?(c, Solve(c))
+
+gen_step_Solve : LEMMA
+  FORALL (c : (match_Sol_conf?), nc : (validConfiguration?)) :
+    ancestor?(Solve(c), nc) AND gen_conf?(Solve(c), nc) IMPLIES gen_conf?(c, nc)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% Global properties and soundness %%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% every configuration is an ancestor of the final configuration it computes
+antiunify_ancestor_gen : LEMMA
+  FORALL (c : (validConfiguration?)) : ancestor?(c, antiunify(c))
+
+% the final configuration generalizes the configuration it is computed from
+antiunify_sound_gen : LEMMA
+  FORALL (c : (validConfiguration?)) : gen_conf?(c, antiunify(c))
+
+antiunify_is_sound_anc : THEOREM
+  FORALL (ci:(validConfiguration?)) :
+     LET cf = antiunify(ci),
+         sigma = cf`substitution,
+         rho_l = build_subs_left(cf`solved),
+         rho_r = build_subs_right(cf`solved) IN
+      generalizer?(ci`unsolved, sigma, rho_l, rho_r)
+
+END antiunif_ancestor
