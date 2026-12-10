@@ -112,21 +112,67 @@ fi
 currentProveitPID=`ps o pid,ppid,command | grep -E "[0-9]+ *$provethem_pid .*proveit" | awk '{print$1}'`
 
 currentLibrary=`ps o pid,ppid,command | sed -n -E "s/^[[:blank:]]*$currentProveitPID *[0-9]+ *.*proveit.* ([^ ]+)$/\1/p"`
-currentSummaryFile="${currentLibrary/\//-/}.summary"
+currentSummaryFile="${currentLibrary/\//-}.summary"
 
 if [ -z $currentProveitPID ] ; then
     echo "Error: could not find an active proveit process"
     exit 1
 fi
 
+# Prints <pid> and all its descendants, parents before children.
+descendantsOf() # pid
+{
+    local child
+    echo $1
+    for child in $(pgrep -P $1); do
+	descendantsOf $child
+    done
+}
+
+# Kills <pid> and all its descendants (proveit -> pvs -> runtime). The whole
+# tree is collected before anything is killed, so children re-parented after
+# their parent dies are not missed. Survivors of SIGTERM get SIGKILL.
+killTree() # pid
+{
+    local pids=$(descendantsOf $1)
+    local pid name
+    for pid in $pids; do
+	name=$(ps -o comm= -p $pid 2> /dev/null)
+	kill $pid 2> /dev/null &&
+	    echo "[$(date +'%r') - Sent SIGTERM to $pid ($name)]" | tee -a proveit-monitor.out
+    done
+    sleep 5
+    for pid in $pids; do
+	kill -0 $pid 2> /dev/null &&
+	    kill -9 $pid 2> /dev/null &&
+	    echo "[$(date +'%r') - $pid survived SIGTERM, sent SIGKILL]" | tee -a proveit-monitor.out
+    done
+}
+
+# If much more wall-clock time than REFRESH has elapsed between two checks,
+# the computer was most likely asleep (all processes, including PVS, were
+# suspended). Such an interval is not counted towards the timeout.
+SLEEP_SLACK=$((REFRESH > 10 ? REFRESH : 10))
+
 waitUntilItStopsToGrow() # log-file pvs-pid
 {
     secs_since_last_refresh=0
     fileSize=`eval $file_size_cmd" $1"`
+    lastCheck=$(date +%s)
     while true
     do
         sleep $REFRESH;
 	fileSizeNew=`eval $file_size_cmd" $1"`
+	now=$(date +%s)
+	elapsed=$((now - lastCheck))
+	lastCheck=$now
+
+	if (( elapsed > REFRESH + SLEEP_SLACK )); then
+	    echo "[$(date +'%r') - $elapsed secs. elapsed since last check (expected $REFRESH). System sleep assumed; timeout count reset.]" | tee -a proveit-monitor.out
+	    secs_since_last_refresh=0
+	    fileSize=$fileSizeNew
+	    continue
+	fi
 
         if [ "$fileSize" == "$fileSizeNew" ]
         then
@@ -134,12 +180,7 @@ waitUntilItStopsToGrow() # log-file pvs-pid
             echo "[$(date +'%r') - No changes noted in $1 (after $secs_since_last_refresh secs.).]"
 	    [ ! -z "$TIMEOUT" ] && if (( $TIMEOUT <= $secs_since_last_refresh )); then
 		echo "[$(date +'%r') - Timeout reached ($TIMEOUT secs.). Trying to kill $2 and its descendents]" | tee -a proveit-monitor.out
-		current_pvs_pid=`ps o pid,ppid,command | grep -E "[0-9]+ *$currentProveitPID .*pvs" | awk '{print$1}'`
-		kill $2 && echo "[$(date +'%r') - Killed proveit ($2)]" | tee -a proveit-monitor.out
-	        [ ! -z $current_pvs_pid ] &&
-		    current_runtime_pid=`ps o pid,ppid,command | grep -i -E "[0-9]+ *$current_pvs_pid .*runtime.*pvs" | awk '{print$1}'` &&
-		    kill $current_pvs_pid && echo "[$(date +'%r') - Killed pvs ($current_pvs_pid)]" | tee -a proveit-monitor.out &&
-		    [ ! -z $current_runtime_pid ] && kill $current_runtime_pid && echo "[$(date +'%r') - Killed runtime ($current_runtime_pid)]" | tee -a proveit-monitor.out ;
+		killTree $2
 		break
 	    fi
 	elif [ "$fileSize" -lt "$fileSizeNew" ]; then
