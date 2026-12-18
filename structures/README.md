@@ -20,6 +20,11 @@ This library provides definitions and properties on diverse data structures.
 * Mariano Moscato, AMA @ NASA, USA
 * [Aaron Dutle](http://shemesh.larc.nasa.gov/people/amd), NASA, USA
 * Sam Owre, formerly at SRI, USA
+* [Mauricio Ayala-Rincón](http://www.mat.unb.br/~ayala), University of Brasilia, Brazil
+* Nikson Bernardes Fernandes Ferreira, University of Brasilia, Brazil
+* Arthur Trindade, Federal University of Goiás, Brazil <arthsilva500@gmail.com>
+* Brian Matheus Rodrigues Ribeiro, Federal University of Goiás, Brazil
+* Magno Martins da Silva, Federal University of Goiás, Brazil
 
 ## Maintainer
 * [César Muñoz](http://shemesh.larc.nasa.gov/people/cam), NASA, USA
