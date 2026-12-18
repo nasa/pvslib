@@ -1,0 +1,224 @@
+%%-------------------------------------------------------------------------
+%% Theory finite_bags_order
+%%
+%% The multiset ordering (Dershowitz-Manna) on finite bags over an
+%% arbitrary type T, induced by a noetherian strict order >, and its
+%% termination. Bags are multisets: functions T -> nat
+%% (structures@bags). Finite bags, and their cardinality card, are
+%% defined in structures@finite_bags. The sum of bags is plus (the
+%% multiset "union" of rewriting texts), and the multiset difference is
+%% difference.
+%%
+%% It includes:
+%%  - the multiset ordering bag_gt?, written infix as m >> n, and its
+%%    one-step version bag_gt_one?, with >> = TC(bag_gt_one?);
+%%  - transitivity and irreflexivity of >>, monotonicity w.r.t. plus;
+%%  - termination: if > is noetherian, then bag_gt_one? and >> are
+%%    noetherian too, proved through an inductive accessibility
+%%    predicate (bag_acc?), hence well_founded?(converse(>>)).
+%%
+%% The parameter > is a noetherian strict order: there is no infinite
+%% chain x0 > x1 > x2 > ... (noetherian?(>), i.e.,
+%% well_founded?(converse(>))). The termination proof uses only
+%% noetherianity; transitivity of > is needed just for >> to be
+%% transitive, i.e., for TC(bag_gt_one?) to be included in >>.
+%%
+%% Basic definitions and lemmas on bags used here are in structures@bags
+%% and structures@finite_bags.
+%%
+%% References:
+%%  - N. Dershowitz and Z. Manna. Proving termination with multiset
+%%    orderings. Communications of the ACM, 22(8):465-476, 1979.
+%%  - F. Baader and T. Nipkow. Term Rewriting and All That.
+%%    Cambridge University Press, 1998.
+%%  - M. Ayala-Rincón and F. L. C. de Moura. Princípios da Programação
+%%    Lógica e Funcional: o princípio de resolução e a teoria de
+%%    reescrita. EdUnB, 2014.
+%%  - S. Owre and N. Shankar. The Formal Semantics of PVS. Technical
+%%    Report SRI-CSL-97-2, Computer Science Laboratory, SRI International,
+%%    1997 (revised 1999).
+%%  - M. Ayala-Rincón, F. L. C. de Moura and T. A. de Lima. Applied Logic
+%%    for Computer Scientists and Mathematicians (PVS proof commands
+%%    compared with the deduction rules of Gentzen's sequent calculus).
+%%  - N. B. F. Ferreira. Integration of generative agents and PVS over
+%%    VSCode. ICTAC 2026, to appear.
+%%
+%% Date      : December 2026
+%% Authors   : Mauricio Ayala-Rincón, IME/UFG
+%%             Nikson Bernardes Fernandes Ferreira, PPG Informática/UnB
+%%             Arthur Trindade da Silva, Ciência da Computação/UFG
+%%               <arthsilva500@gmail.com>
+%%             Brian Matheus Rodrigues Ribeiro, Ciência da Computação/UFG
+%%             Magno Martins da Silva, Matemática/UFG
+%%             Mariano Miguel Moscato, AMA/NASA LaRC
+%%-------------------------------------------------------------------------
+
+finite_bags_order[T: TYPE,
+                  (IMPORTING noetherian[T])
+                  >: {R: pred[[T, T]] | strict_order?(R) AND noetherian?(R)}] : THEORY
+BEGIN
+
+  IMPORTING structures@finite_bags[T],
+            structures@finite_bags_lems[T],
+            structures@bags_aux[T],
+            structures@finite_bags_aux[T]
+
+  % The parameter > is a noetherian (strict) order on T.
+  gt_transitive: LEMMA
+    FORALL (x, y, z: T): x > y AND y > z IMPLIES x > z
+
+  % Noetherian induction on T: the parameter > is noetherian, i.e.,
+  % converse(>) is well-founded.
+  gt_induction: LEMMA
+    FORALL (P: pred[T]):
+      (FORALL (x: T): (FORALL (y: T): x > y IMPLIES P(y)) IMPLIES P(x))
+      IMPLIES (FORALL (x: T): P(x))
+
+  x, y: VAR T
+
+  % noetherian (with TC, RTC, and RC) on finite bags
+  IMPORTING noetherian[finite_bag]
+
+  % Baader & Nipkow multiset ordering
+  % M >> N iff there exist X, Y such that X is a non-empty sub-bag of M,
+  % N = (M - X) + Y, and for all y in Y, there is an x in X such that x > y.
+  bag_gt?(m, n: finite_bag): bool =
+    EXISTS (X, Y: finite_bag):
+      subbag?(X, m) AND NOT X = emptybag AND
+      n = plus(difference(m, X), Y) AND
+      (FORALL y: member(y, Y) => EXISTS x: member(x, X) AND x > y);
+
+  % Infix notation: m >> n means that n is below m in the multiset ordering
+  >>: MACRO pred[[finite_bag, finite_bag]] = bag_gt?
+
+  % One-step multiset ordering
+  bag_gt_one?(m, n: finite_bag): bool =
+    EXISTS (x: T, Y: finite_bag):
+      member(x, m) AND
+      n = plus(difference(m, singleton_bag(x)), Y) AND
+      (FORALL y: member(y, Y) => x > y)
+
+  bag_gt_one_subset_bag_gt: LEMMA
+    subset?(bag_gt_one?, >>)
+
+  % (This is where the transitivity of > is used.)
+  bag_gt_one_subset_tc: LEMMA
+    subset?(TC(bag_gt_one?), >>)
+
+  % Split Y into the elements below a and the rest.
+  bag_below(Y: finite_bag, a: T): finite_bag = filter(Y, LAMBDA (z: T): a > z)
+
+  bag_above(Y: finite_bag, a: T): finite_bag = filter(Y, LAMBDA (z: T): NOT a > z)
+
+  % Removing one copy of a and adding the elements of Y below a is one step.
+  bag_gt_one_step : LEMMA
+    FORALL (A, Y: finite_bag, a: T): A(a) > 0 IMPLIES
+      bag_gt_one?(A, plus(difference(A, singleton_bag(a)), bag_below(Y, a)))
+
+  bag_split_eq : LEMMA
+    FORALL (X, A, Y: finite_bag, a: T): subbag?(X, A) AND X(a) > 0 IMPLIES
+      plus(difference(A, X), Y) =
+        plus(difference(plus(difference(A, singleton_bag(a)), bag_below(Y, a)),
+                        difference(X, singleton_bag(a))),
+             bag_above(Y, a))
+
+  bag_split_subbag : LEMMA
+    FORALL (X, A, Y: finite_bag, a: T): subbag?(X, A) AND X(a) > 0 IMPLIES
+      subbag?(difference(X, singleton_bag(a)),
+              plus(difference(A, singleton_bag(a)), bag_below(Y, a)))
+
+  bag_split_dom : LEMMA
+    FORALL (X, Y: finite_bag, a: T):
+      (FORALL y: member(y, Y) => EXISTS x: member(x, X) AND x > y) IMPLIES
+      (FORALL y: member(y, bag_above(Y, a)) =>
+         EXISTS x: member(x, difference(X, singleton_bag(a))) AND x > y)
+
+  bag_split_dom_emptybag : LEMMA
+    FORALL (X, Y: finite_bag, a: T):
+      (FORALL y: member(y, Y) => EXISTS x: member(x, X) AND x > y) AND
+      difference(X, singleton_bag(a)) = emptybag IMPLIES bag_above(Y, a) = emptybag
+
+  % Generalisation of bag_gt_subset_bag_gt_one_tc, by induction on card(X).
+  bag_gt_tc_aux : LEMMA
+    FORALL (X, A, B, Y: finite_bag):
+      NOT X = emptybag AND subbag?(X, A) AND B = plus(difference(A, X), Y) AND
+      (FORALL y: member(y, Y) => EXISTS x: member(x, X) AND x > y)
+      IMPLIES TC(bag_gt_one?)(A, B)
+
+  bag_gt_subset_bag_gt_one_tc : COROLLARY
+    subset?(>>, TC(bag_gt_one?))
+
+  bag_gt_equal_bag_gt_one_tc : COROLLARY
+    >> = TC(bag_gt_one?)
+
+  % >> is transitive: if m >> n and n >> p then m >> p.
+  bag_gt_transitive : LEMMA
+     transitive?(>>)
+
+  bag_gt_tc_equivalence: LEMMA
+    subset?(TC(bag_gt_one?), TC(>>))
+
+  bag_gt_one_subset_rtc: LEMMA
+    subset?(RTC(bag_gt_one?), RC(>>))
+
+  bag_gt_plus_monotone : LEMMA
+    FORALL (m, n, p: finite_bag) :
+      m >> n IMPLIES plus(m, p) >> plus(n, p)
+
+  bag_gt_emptybag: LEMMA
+    FORALL (m: finite_bag):
+      NOT m = emptybag => m >> emptybag
+
+  % Termination of the multiset ordering.
+  % m >> n means that n is below m (>> is a reduction relation),
+  % so well-foundedness is stated for its converse: noetherian?(R) is
+  % defined in orders@noetherian as well_founded?(converse(R)).
+
+  % Accessible part of bag_gt_one?: M is accessible when all its one-step
+  % successors are. Accessible elements start no infinite bag_gt_one? chain.
+  bag_acc?(M: finite_bag): INDUCTIVE bool =
+    FORALL (N: finite_bag): bag_gt_one?(M, N) IMPLIES bag_acc?(N)
+
+  % If every finite bag is accessible, bag_gt_one? is noetherian.
+  bag_acc_noetherian: LEMMA
+    (FORALL (M: finite_bag): bag_acc?(M)) IMPLIES noetherian?(bag_gt_one?)
+
+  % Adding elements below a preserves accessibility, provided that adding
+  % a single element below a does (induction on the cardinality of Y).
+  bag_acc_add_below: LEMMA
+    FORALL (a: T):
+      (FORALL (b: T, M: finite_bag):
+         a > b AND bag_acc?(M) IMPLIES bag_acc?(plus(M, singleton_bag(b))))
+      IMPLIES
+      FORALL (Y, M: finite_bag):
+        (FORALL y: member(y, Y) => a > y) AND bag_acc?(M) IMPLIES bag_acc?(plus(M, Y))
+
+  % Adding one element preserves accessibility: noetherian induction on a
+  % (the hypothesis on the parameter >), then induction on the
+  % accessibility of M.
+  bag_acc_add: LEMMA
+    FORALL (a: T, M: finite_bag):
+      bag_acc?(M) IMPLIES bag_acc?(plus(M, singleton_bag(a)))
+
+  bag_acc_all: LEMMA
+    FORALL (M: finite_bag): bag_acc?(M)
+
+  bag_gt_one_noetherian: LEMMA
+    noetherian?(bag_gt_one?)
+
+  % Main result: the multiset ordering induced by a noetherian order is
+  % noetherian. Uses >> ⊆ TC(bag_gt_one?) and R_is_Noet_iff_TC_is
+  % (this part does not depend on the transitivity of >).
+  bag_gt_noetherian: THEOREM
+    noetherian?(>>)
+
+  % The same result, stated as a well-founded order (for example, to use
+  % converse(>>) in the MEASURE of a recursive function).
+  bag_gt_well_founded: COROLLARY
+    well_founded?[finite_bag](converse(>>))
+
+  % >> is irreflexive (it is a strict order).
+  bag_gt_irreflexive: LEMMA
+    FORALL (m: finite_bag): NOT m >> m
+
+END finite_bags_order
