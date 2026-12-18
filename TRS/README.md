@@ -8,8 +8,9 @@ algorithm, and anti-unification.
 ### ARS theories
 -----------------
 
-* `relations_closure.pvs`        This theory contains the definitions of closure 
-                             of a relation and some properties.
+* `orders@relations_closure.pvs` This theory contains the definitions of closure
+                             of a relation and some properties. (Moved to the
+                             orders library in December 2026.)
 
 * `ars_terminology.pvs`          This theory contains some terminology of ARS such 
                              as unique normal form, reducible and sucessor, and 
@@ -26,9 +27,11 @@ algorithm, and anti-unification.
                              confluent iff every element has a unique 
                              normal form.
 
-* `noetherian.pvs`               This theory contains the definition of convergent
-                             reduction and noetherian relation and the
-                             Noetherian induction lemma.
+* `orders@noetherian.pvs`        This theory contains the definition of
+                             noetherian relation and the Noetherian induction
+                             lemma. (Moved to the orders library in December
+                             2026. The definition of convergent reduction is
+                             now in `ars_terminology.pvs`.)
 
 * `newman_yokouchi.pvs`          This theory contains the specification of Newman's
                              lemma and Yokouchi's lemma
@@ -202,6 +205,10 @@ terms.  For more details, see [anti-unification](./README_antiunification.md).
 * [César Muñoz](http://shemesh.larc.nasa.gov/people/cam), NASA, USA
 * Mariano Moscato, NIA & NASA, USA
 * [Sam Owre](http://www.csl.sri.com/users/owre), SRI, USA
+* Nikson Bernardes Fernandes Ferreira, University of Brasilia, Brazil
+* Arthur Trindade, Federal University of Goiás, Brazil <arthsilva500@gmail.com>
+* Brian Matheus Rodrigues Ribeiro, Federal University of Goiás, Brazil
+* Magno Martins da Silva, Federal University of Goiás, Brazil
 
 ## Maintainer
 * [César Muñoz](http://shemesh.larc.nasa.gov/people/cam), NASA, USA
