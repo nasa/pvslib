@@ -18,7 +18,7 @@ the final stable release for [PVS 7.1](http://pvs.csl.sri.com/).
 
 # Libraries
 
-Currently, NASALib consists of 63 top-level libraries, containing about 51K proven formulas in total.
+Currently, NASALib consists of 64 top-level libraries, containing about 46K proven formulas in total.
 
 | Library  | Description | 
 | --- | --- | 
@@ -42,6 +42,7 @@ Currently, NASALib consists of 63 top-level libraries, containing about 51K prov
 | [extended_nnreal](./extended_nnreal/README.md) | Extended non-negative reals |
 | [fast_approx](./fast_approx/README.md) | Approximations of standard numerical functions |
 | [fault_tolerance](./fault_tolerance/README.md) | Fault tolerance protocols |
+| [fixed_point](./fixed_point/README.md) | Fixed-point arithmetic: saturating operations, conversions for any monotone rounding (including rounding to nearest, ties to even), and bounds on the accumulated round-off error |
 | [float](./float/README.md) | Floating point arithmetic  |
 | [graphs](./graphs/README.md) | Graph theory |
 | [interval_arith](./interval_arith/README.md) | Interval arithmetic and numerical approximations. Includes automated strategies numerical for computing numerical approximations and interval for checking satisfiability and validity of simply quantified real-valued formulas. This development includes a formalization of Allen interval temporal logic |
@@ -213,6 +214,7 @@ NASALib has grown over the years thanks to the contribution of several people, a
 * Ana Cristina Rocha Oliveira, University of Brasilia, Brazil
 * [André Luiz Galdino](https://galdino.catalao.ufg.br), Federal University of Catalão, Brazil
 * Andreia Avelar Borges, University of Brasilia, Brazil
+* Anthony Dario, University of Oregon, USA
 * Anthony Narkawicz, formerly at NASA, USA
 * Ariane Alves Almeida, University of Brasilia, Brazil
 * [Bruno Dutertre](http://www.csl.sri.com/users/bruno), SRI, USA

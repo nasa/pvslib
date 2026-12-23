@@ -1,0 +1,174 @@
+%-----------------------------------------------------------------------------
+% accumulated_error: Bounds on the accumulated round-off error of each fixed-point
+% operation, for any rounding function and rounding error bound.
+%
+% Authors: Anthony Dario (University of Oregon), Laura Titolo (AMA Inc.),
+%          and Mariano Moscato (AMA Inc.)
+%-----------------------------------------------------------------------------
+accumulated_error
+[ base: above(1)
+, (importing fixed_point_format[base])
+  format: fixed_point_format
+, (importing rounding_defs[base,format])
+  round: rounding
+, (importing rounding_props[base,format,round])
+  round_error: round_error ]: THEORY
+BEGIN
+
+  importing basic_ops[base, format, round]
+  importing fixed_point_conversions[base,format,round]
+  importing reals@abs_lems
+
+  % Addition 
+
+  err_add(ea,eb: nonneg_real): nonneg_real
+  = ea + eb
+
+  % @QED accum_err_add proved by adario on Wed, 10 Jul 2024 16:34:01 GMT
+
+  accum_err_add: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_range?(a`representation + b`representation)
+      ⇒ abs((ra+rb) - fixed_point2real(add_fxp(a,b))) <= err_add(ea,eb) 
+
+  % Subtraction 
+
+  err_sub(ea,eb: nonneg_real): nonneg_real
+  = ea + eb
+
+  % @QED accum_err_sub proved by adario on Wed, 10 Jul 2024 18:20:09 GMT
+  accum_err_sub: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_range?(a`representation - b`representation)
+      ⇒ abs((ra-rb) - fixed_point2real(sub_fxp(a,b))) <= err_sub(ea,eb) 
+
+  % Multiplication
+
+  mul_err_bound: LEMMA
+    ∀ (ra, rb, fa, fb: real) (ea, eb: nonneg_real):
+      abs(ra - fa) <= ea ∧ abs(rb - fb) <= eb
+      ⇒ abs(ra*rb - fa*fb) <= abs(ra)*eb + abs(rb)*ea + ea*eb
+
+  err_mul(a,b: real, ea,eb: nonneg_real): nonneg_real
+  = abs(a)*eb + abs(b)*ea + ea*eb + round_error 
+
+  accum_err_mul: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_range?(round(a`representation * b`representation * base ^ -format`scaling_factor))
+      ⇒ abs((ra*rb) - fixed_point2real(mul_fxp(a,b))) <= err_mul(ra,rb,ea,eb) 
+
+  % Division
+  err_div(a,b: real, ea: nonneg_real, eb: nonneg_real | b-eb > 0 OR b+eb < 0): nonneg_real
+  = (abs(b)*ea + abs(a)*eb) / (b * b - abs(b)*eb) + round_error
+
+  accum_err_div: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      (rb - eb > 0 OR rb + eb < 0) ∧
+      in_range?(round((a`representation / b`representation) * base ^ format`scaling_factor))
+      ⇒ abs((ra/rb) - fixed_point2real(div_fxp(a,b))) <= err_div(ra,rb,ea,eb) 
+
+  % Absolute Value
+
+  err_abs(a: real, ea: nonneg_real): nonneg_real = ea
+
+  accum_err_abs: conjecture
+    ∀
+    (a: fixed_point)
+    (ra: (in_representable_range?))
+    (ea: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea 
+      IMPLIES abs(abs(ra) - fixed_point2real(abs_fxp(a))) <= err_abs(ra,ea)
+
+  % Negation
+
+  err_neg(a: real, ea: nonneg_real): nonneg_real = ea
+
+  accum_err_neg: conjecture
+    FORALL
+    (a: fixed_point)
+    (ra: (in_representable_range?))
+    (ea: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea
+      IMPLIES abs((-ra) - fixed_point2real(neg_fxp(a))) <= err_neg(ra,ea)
+      
+  % Natural Log
+
+  err_ln(a: posreal, ea: {e: nonneg_real | e < a}): nonneg_real = -ln(1 - ea/a) + round_error
+
+  accum_err_ln: conjecture
+    ∀
+    (a: fixed_point)
+    (ra: (in_representable_range?))
+    (ea: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea AND
+      ra - ea > 0 AND
+      in_range?(round(ln(a`representation * base ^ -format`scaling_factor) * base ^ format`scaling_factor))
+      IMPLIES abs(ln(ra) - fixed_point2real(ln_fxp(a))) <= err_ln(ra,ea)
+
+  % Exponentiation
+
+  err_exp(ra: real, ea: nonneg_real): nonneg_real = (exp(ea) - 1) * exp(ra) + round_error
+
+  accum_err_exp: conjecture
+    FORALL
+    (a: fixed_point)
+    (ra: (in_representable_range?))
+    (ea: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea AND
+      ra - ea > 0 AND
+      in_range?(round(exp(a`representation * base ^ -format`scaling_factor) * base ^ format`scaling_factor))
+      IMPLIES abs(exp(ra) - fixed_point2real(exp_fxp(a))) <= err_exp(ra,ea)
+
+% Tougher, says something about overflows
+
+  accum_err_add_overflow: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_representable_range?(ra+rb)
+      ⇒ abs((ra+rb) - fixed_point2real(add_fxp(a,b))) <= err_add(ea,eb) 
+
+  accum_err_sub_overflow: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_representable_range?(ra-rb)
+      ⇒ abs((ra-rb) - fixed_point2real(sub_fxp(a,b))) <= err_sub(ea,eb) 
+
+  accum_err_mul_overflow: conjecture
+    ∀
+    (a,b: fixed_point)
+    (ra,rb: (in_representable_range?))
+    (ea,eb: nonneg_real)
+    : abs(ra - fixed_point2real(a)) <= ea ∧
+      abs(rb - fixed_point2real(b)) <= eb ∧
+      in_representable_range?(ra*rb)
+      ⇒ abs((ra*rb) - fixed_point2real(mul_fxp(a,b))) <= err_mul(ra,rb,ea,eb) 
+
+END accumulated_error

@@ -1,0 +1,77 @@
+%-----------------------------------------------------------------------------
+% basic_ops: Fixed-point operations (+, -, *, /, negation, absolute value, ln,
+% exp) and comparisons. All operations are total and saturating.
+%
+% Authors: Anthony Dario (University of Oregon), Laura Titolo (AMA Inc.),
+%          and Mariano Moscato (AMA Inc.)
+%-----------------------------------------------------------------------------
+basic_ops
+[ base: above(1),
+  (importing fixed_point_format[base])
+  format: fixed_point_format,
+  (importing rounding_defs[base, format])
+  round: rounding ]
+: THEORY BEGIN
+
+  importing basic_defs[base, format],
+            fixed_point_conversions[base, format, round]
+  importing lnexp@ln_exp
+
+  a,b: VAR fixed_point
+
+  % All operations below are total functions. Results that do not fit
+  % in the format are saturated (see saturate in basic_defs), and the
+  % inputs for which an operation is mathematically undefined (division
+  % by zero, logarithm of a non-positive number) also produce a
+  % saturated value (min_fxp). This choice is made for practicality:
+  % total functions can be evaluated directly, e.g., with PVSio. It is
+  % also aligned with fixed-point implementations in other languages,
+  % such as libfixmath in C, whose fix16_div and fix16_log return the
+  % minimum value in these cases. The error bounds in accumulated_error
+  % are stated only for inputs where the operations are defined.
+
+  add_fxp(a,b)
+  : fixed_point
+  = saturate(a`representation + b`representation)
+
+  sub_fxp(a,b)
+  : fixed_point
+  = saturate(a`representation - b`representation)
+
+  mul_fxp(a,b)
+  : fixed_point
+  = saturate(round(a`representation * b`representation * base^(-format`scaling_factor)))
+
+  div_fxp(a,b) : fixed_point =
+    IF b`representation = 0 THEN min_fxp
+    ELSE saturate(round((a`representation / b`representation) * base^(format`scaling_factor)))
+    ENDIF
+
+  neg_fxp(a) : fixed_point = make_fixed_point(-a`representation)
+  
+  abs_fxp(a) : fixed_point = make_fixed_point(abs(a`representation))
+
+  ln_fxp(a) : fixed_point =
+    IF a`representation <= 0 THEN min_fxp
+    ELSE saturate(round(ln(a`representation * base ^ -format`scaling_factor) * base ^ format`scaling_factor))
+    ENDIF
+
+  exp_fxp(a): fixed_point =
+    saturate(round(exp(a`representation * base ^ -format`scaling_factor) * base ^ format`scaling_factor))
+
+  % Operator symbols
+  ; +(a,b): fixed_point = add_fxp(a,b)
+  ; -(a,b): fixed_point = sub_fxp(a,b)
+  ; -(a):   fixed_point = neg_fxp(a)
+  ; *(a,b): fixed_point = mul_fxp(a,b)
+  ; /(a,b): fixed_point = div_fxp(a,b)
+
+  Fplt?(a,b): bool = fixed_point2real(a - b) <  0
+  Fple?(a,b): bool = fixed_point2real(a - b) <= 0
+
+  ; <(a,b): bool = Fplt?(a,b)
+  ; <=(a,b): bool = Fple?(a,b)
+  ; >(a,b): bool = Fplt?(b,a)
+  ; >=(a,b): bool = Fple?(b,a)
+  
+END basic_ops
