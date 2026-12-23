@@ -94,7 +94,17 @@ is not provided, the file name \"all-libraries\" is assumed. Lines in <input-fil
 the form <provethem-options> or <lib> [: <proveit-options>], where <provethem-options> is
 a preset list of provethem options, <lib> is a directory library in the working path, and
 <proveit-options> is a preset list of proveit options for library <lib>. When <lib> is empty,
-<proveit-options> apply to all libraries thenceforth.  Output file can be
+<proveit-options> apply to all libraries thenceforth.
+
+   Options after "--" in the command line are passed to proveit unchanged, for example
+   provethem -- --clear-path --add-path "."
+The line of <provethem-options> in <input-file> can also end with "-- <proveit-options>".
+The proveit options apply in this order, where a later option overrides an earlier one:
+--proveit-option in the <provethem-options> line, "--" in the <provethem-options> line,
+lines with an empty <lib> (a later line overrides an earlier one), --proveit-option in the command line, "--" in the command line,
+and the <proveit-options> of the <lib> line.
+
+   Output file can be
 specified using the option --out.  Otherwise, a default name having the form
 <input-file><postfix>.grandtotals is used. The <postfix> depends on the options
 --do,--but,--from,--to,--after,--before given to the script. Summaries for each <lib> are
@@ -134,8 +144,11 @@ The following options can only be used in the command line interface, i.e., they
 as provethem options in <input-file>.
    --generate-input        generate <input-file> if it doesn't exist
    -h|--help               print this message
-[+]--proveit-option <opt>  pass <opt> to proveit, where <opt> doesn't have a leading '-',
-[+]--pvs-option <opt>      pass <opt> to PVS, where <opt> doesn't have a leading '-',
+[+]--proveit-option <opt>  pass <opt> to proveit, where <opt> doesn't have a leading '-'
+                           (kept for backward compatibility, use "-- <proveit-options>").
+                           This option can also be used in the <provethem-options> line.
+[+]--pvs-option <opt>      pass <opt> to PVS, where <opt> doesn't have a leading '-'.
+                           This option can also be used in the <provethem-options> line.
    --version               print version information and exit
 
 VERSION
@@ -183,6 +196,15 @@ my $generateinput;
 my @proveit_opts;
 my @pvs_opts;
 my $version;
+my $cli_proveit_args='';  # Options after "--" in the command line
+
+# Quote value for the shell, unless it only has safe characters
+sub shell_quote {
+  my $value = shift;
+  return $value if $value =~ m{^[A-Za-z0-9_.,/:=+\@%-]+$};
+  $value =~ s/'/'\\''/g;
+  return "'$value'";
+}
 
 my $dir2;
 my $dryrun2;
@@ -214,6 +236,7 @@ sub generate_all_libraries($) {
     my $over_opts='';
     $over_opts .= " --pvs-option '".join("' --pvs-option '",@pvs_opts)."'" if @pvs_opts;
     $over_opts .= " --".join(" --",@proveit_opts) if @proveit_opts;
+    $over_opts .= " $cli_proveit_args" if $cli_proveit_args;
     foreach my $libdir (@libdirs) {
       # skip . and ..
       next if($libdir =~ /^\.$/);
@@ -312,6 +335,15 @@ sub generate_all_libraries($) {
   }
 }
 
+# Options after the first "--" go to proveit unchanged
+for my $i (0..$#ARGV) {
+  if ($ARGV[$i] eq '--') {
+    $cli_proveit_args = join(' ',map { shell_quote($_) } @ARGV[$i+1..$#ARGV]);
+    splice(@ARGV,$i);
+    last;
+  }
+}
+
 GetOptions(
   # Options that are only available at the command line interface
   'generate-input'=>\$generateinput,
@@ -404,6 +436,7 @@ $provethem_opts .= "--top ".quote_arg($top2)." " if $top2;
 my $over_opts='';
 $over_opts .= " --pvs-option '".join("' --pvs-option '",@pvs_opts)."'" if @pvs_opts;
 $over_opts .= " --".join(" --",@proveit_opts) if @proveit_opts;
+$over_opts .= " $cli_proveit_args" if $cli_proveit_args;
 
 my %ret_val_labels;
 $ret_val_labels{'127'} = "CMD-NOT-FOUND";
@@ -437,6 +470,9 @@ open (all_libraries_file,$file);
 
 my $global_options_flag=1;
 my $process_line=1;
+my @file_proveit_opts;      # --proveit-option in the <provethem-options> line
+my @file_pvs_opts;          # --pvs-option in the <provethem-options> line
+my $file_proveit_args='';   # Options after "--" in the <provethem-options> line
 while (<all_libraries_file>) {
   my $line = $_;
   $line =~ s/\#.*$//;
@@ -446,12 +482,18 @@ while (<all_libraries_file>) {
     die "Error (provethem): Global options '$line' misplaced ",
       "(line ",${\*all_libraries_file}->input_line_number,
 	" in $file)\n" unless $global_options_flag;
+    if ($line =~ /^(|.*?\s)--(?:\s+(.*))?$/) {
+      $line = trim($1);
+      $file_proveit_args = trim($2 // '');
+    }
     $provethem_opts = $line." ".$provethem_opts;
     $process_line=0;
   }
   if ($global_options_flag) {
     my @rest;
     my ($ret,$rest) = GetOptionsFromString($provethem_opts,
+					   'proveit-option=s'=>\@file_proveit_opts,
+					   'pvs-option=s'=>\@file_pvs_opts,
 					   'action-name=s'=>\$act,
 					   'after=s'=>\$after,
 					   'before=s'=>\$before,
@@ -487,6 +529,19 @@ while (<all_libraries_file>) {
   }
 }
 close(all_libraries_file);
+
+s/^\s+|\s+$//g for @file_proveit_opts;
+s/^\s+|\s+$//g for @file_pvs_opts;
+die "Error (provethem): Expected --proveit-option <option>, where <option> doesn't have a leading '-' (in $file)\n"
+    if grep { /^-/ } @file_proveit_opts;
+die "Error (provethem): Expected --pvs-option <option>, where <option> doesn't have a leading '-' (in $file)\n"
+    if grep { /^-/ } @file_pvs_opts;
+
+# Proveit options of <input-file> that come before all other proveit options
+my $file_over_opts='';
+$file_over_opts .= " --pvs-option '".join("' --pvs-option '",@file_pvs_opts)."'" if @file_pvs_opts;
+$file_over_opts .= " --".join(" --",@file_proveit_opts) if @file_proveit_opts;
+$file_over_opts .= " $file_proveit_args" if $file_proveit_args;
 
 $dir=$SUMMARIES if !$dir;
 
@@ -763,6 +818,7 @@ sub iterate_proveit_libs($) {
   my $processed_libs = 0;
   my $summary;
 
+  my $empty_lib_opts='';  # Options of the lines with an empty <lib> read so far
   open(INFILE,"$file");
   while (<INFILE>) {
     my $line = $_;
@@ -776,7 +832,7 @@ sub iterate_proveit_libs($) {
     my $opts = trim($list[1] // '');
 
     if (!$lib) {
-      $over_opts = $opts." ".$over_opts;
+      $empty_lib_opts .= " ".$opts;
       next;
     }
 
@@ -801,7 +857,7 @@ sub iterate_proveit_libs($) {
       my $command = $execute;
       $command =~ s/\%DIR\%/$pathlib/g;
       $command =~ s/\%FILE\%/$baselib/g;
-      $command =~ s/\%OVEROPTS\%/$over_opts/g;
+      $command =~ s/\%OVEROPTS\%/$file_over_opts$empty_lib_opts $over_opts/g;
       $command =~ s/\%OPTS\%/$opts/g;
 
       print "About to run: $command\n" if $verbose || $dryrun;

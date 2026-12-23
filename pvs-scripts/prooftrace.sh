@@ -29,7 +29,7 @@ Valid <options> are:
 -h|--help
 	Print this message
 --log <logfile>
-	Use <logfile< instead of calling proveit
+	Use <logfile> instead of calling proveit
 --label <label>
         Use <label> in the name of the trace file. By default, <label> is
         the PVS version, the build date, and the Git commit (if PVS is within
@@ -40,6 +40,10 @@ Valid <options> are:
 	Do not remove summary file after proveit command
 --pvsdir <pvsdir>
 	PVS directory. By default, assume PVS is in the PATH
+--proveit-option <opt>
+	Pass <opt> to the proveit command, where <opt> has no leading '-'.
+	For example, --proveit-option 'timeout 300' passes --timeout 300.
+	This option can be given more than once
 
 Options typically used with Git bisect:
 --bad
@@ -66,17 +70,18 @@ file=
 pvsdir=
 commit=
 build=
+proveitopts=
 
 while [ $# -gt 0 ]
 do
     case $1 in
         -h|--help)    
             usage;;
-	--logfile)
+	--log|--logfile)
             shift
             logfile=$1
 	    if [ -z "$logfile" ]; then
-		echo "** Error: Option -l requires a log file to be provided"
+		echo "** Error: Option --log requires a log file to be provided"
 		exit 1
 	    elif [ ! -f "$logfile" ]; then
 		echo "** Error: Log file $logfile not found"
@@ -101,6 +106,18 @@ do
 		echo "** Error: <label> is missing"
 		exit 1
 	    fi;;
+	--proveit-option)
+	    shift
+	    if [ -z "$1" ]; then
+		echo "** Error: <opt> is missing"
+		exit 1
+	    fi
+	    case $1 in
+		-*)
+		    echo "** Error: <opt> in --proveit-option <opt> must not start with '-'"
+		    exit 1;;
+	    esac
+	    proveitopts="$proveitopts --$1";;
 	--bad)
 	    onlybad=y;;
 	--build)
@@ -188,7 +205,12 @@ if [ $git ]; then
 fi
 
 if [ -z "$label" ]; then
-    version=`$pvsdir/pvs -raw -E '(format t "~a-~a" *pvs-version* (if (fboundp (quote pvs-build-date)) (pvs-build-date) 0)) (pvs::exit-pvs)' 2>/dev/null`
+    # PVS can write other text to stdout before the version, for example messages
+    # about patch files that it compiles. Use only the line that starts with PVSVERSION=.
+    version=`$pvsdir/pvs -raw -E '(format t "~%PVSVERSION=~a-~a~%" *pvs-version* (if (fboundp (quote pvs-build-date)) (pvs-build-date) 0)) (pvs::exit-pvs)' 2>/dev/null | sed -n 's/^PVSVERSION=//p' | tail -n 1`
+    if [ -z "$version" ]; then
+	version=unknown
+    fi
     if [ -z "$checksum" ]; then
 	label="$version"
     else
@@ -196,10 +218,15 @@ if [ -z "$label" ]; then
     fi
 fi
 
+# The label is part of a file name
+label=`printf '%s' "$label" | tr -c 'A-Za-z0-9._+=-' '_'`
+
 echo "<pvsdir> : $pvsdir"
 echo "<label>  : $label"
 
-if [ -z "$theory" ]; then
+if [ "$logfile" ]; then
+    : # <theory> and <formulas> can come from the name of <logfile>
+elif [ -z "$theory" ]; then
     exit 0
 elif [ -z "$formulas" ]; then
     echo "** Error: List of formulas <f1>:..:<fn> is missing"
@@ -223,7 +250,7 @@ if [ "$logfile" ]; then
     fi
 else
     pushd "$dir"
-    comm="$pvsdir/proveit --traces $ctx@$theory.$formulas"
+    comm="$pvsdir/proveit --traces$proveitopts $ctx@$theory.$formulas"
     out=`$comm`
     popd
     name="$theory.$formulas"
@@ -239,7 +266,15 @@ err=
 arrayformulas=${formulas//:/ }
 for formula in $arrayformulas ; do
     bad=
-    if echo "$out" | grep -q "$formula.*unfinished"; then
+    trace=`sed -n "/Rerunning proof of $theory.$formula\$/,/^$theory.$formula / p" "$logfile"`
+    if [ -z "$trace" ]; then
+	echo "** Error: $logfile has no proof trace of $theory.$formula"
+	err="y"
+	continue
+    fi
+    # A trace is good only when it ends with the line "<theory>.<formula> proved in ..."
+    if echo "$out" | grep -q "$formula.*unfinished" ||
+	    ! printf '%s\n' "$trace" | grep -q "^$theory.$formula proved in"; then
 	bad="-BAD"
 	err="y"
     fi
@@ -249,7 +284,10 @@ for formula in $arrayformulas ; do
 	else
 	    trf="${ctx}-${theory}-${formula}-${label}$bad.trf"
 	fi
-	(cat $logfile | sed -n "/Rerunning proof of $theory.$formula/,/^$theory.$formula/ p") > "$trf"
+	if ! printf '%s\n' "$trace" > "$trf"; then
+	    echo "** Error: Cannot write $trf"
+	    exit 1
+	fi
 	echo "Writing $trf"
     fi
 done
