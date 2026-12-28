@@ -1,7 +1,7 @@
 # TRS
 
-Term rewrite systems, abstract reduciton systems, Robinson unification
-algorithm, and anti-unification.
+Term rewrite systems, abstract reduction systems, and Robinson unification
+algorithm.
 
 ## Highlights
 
@@ -177,7 +177,8 @@ algorithm, and anti-unification.
 ### Anti-Unification
 
 Anti-unification is the problem of detecting commonalities between
-terms.  For more details, see [anti-unification](./README_antiunification.md).
+terms. The anti-unification theories that were part of this library are now
+in the library [antiunification](../antiunification/README.md).
 
 ### Major theorems
 
