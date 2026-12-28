@@ -1,0 +1,1642 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%  Completeness of anti-unification modulo C  %%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Mariano Miguel Moscato      AMA/NASA LaRC Formal Methods
+% Maria Julia Dias Lima       Universidade de Brasilia
+% Marcos Mercandeli Rodrigues Universidade de Brasilia
+% Temur Kutsia                RISC/Johannes Kepler Universitaet Linz
+% Thaynara Arielly de Lima    Universidade Federal de Goias
+% Mauricio Ayala-Rincon       Universidade Federal de Goias,
+%                             Universidade de Brasilia
+%
+
+%    Last modified 16th December, 2026: completeness of antiunifyC
+%    (imports antiunif_C)
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+% Elements for the formalization of the completeness of the algorithm
+% antiunifyC specified (and proved sound) in the theory antiunif_C, without
+% modifying it. Started on December 10, 2026.
+%
+% antiunifyC processes a pair of lists (L | F): pending configurations and
+% final (normal) configurations. C-anti-unification is finitary, so
+% completeness is existential over the final configurations: for every
+% pending configuration c and every generalizer modulo C gamma of the
+% unsolved AUTs of c, some final configuration nc derived from c is an
+% instance of gamma modulo C on the unsolved labels of c.
+%
+% Differences with the syntactic development (antiunif_synt_completeness):
+%  * Fresh labels are chosen fresh for the whole pair of lists, so the
+%    derivation of a configuration depends on its context. The induction is
+%    therefore on the multiset measure of antiunifyC and the statement holds
+%    for EVERY configuration of plc`1, not only for the first one.
+%  * Instead of restricted generalizers fixed once for all (whose range
+%    avoids the variables of the final configuration), the range of gamma is
+%    renamed at each step away from the variables of the current pair of
+%    lists (gen_C_fresh_range), which is enough to extend gamma with the
+%    fresh labels introduced by the step.
+%  * DecCmmF produces two configurations; the generalizer selects one of them
+%    by the alignment (direct or crossed) of the arguments on each side
+%    (Section 5a'', DecCmmF_select).
+%  * Synt and Solve (Section 5c): the syntactic proof of the shared variable
+%    lemma uses the injectivity of (rho_l, rho_r), which fails modulo C
+%    (report, Sect. 6, item 5, and Appendix, Example 6). The stronger
+%    property complete_C_lat? tracks the lateral substitutions of gamma;
+%    injectivity is then needed only for AUTs to which no decomposition
+%    applies, where it holds (solved_inj_C). Both steps are proved.
+%    So are the steps for final configurations (C_compl_lat_normal) and for
+%    configurations other than the first one (C_compl_lat_rest).
+%  * DecF for complete_C_lat? (Section 5d, C_compl_lat_DecF): the renaming and
+%    the instantiation of gamma carry its lateral substitutions along, and the
+%    witnesses are transferred back (lat_transfer, lat_ren, lat_inst).
+%  * DecP for complete_C_lat? (Section 5e, C_compl_lat_DecP): same plan, with
+%    two fresh labels. The lemmas lat_var2, lat_gen2 and lat_dec2 do not depend
+%    on DecP and are also meant for DecCmmF.
+%  * DecCmmF for complete_C_lat? (Section 5f, C_compl_lat_DecCmmF): the
+%    successor, crossed or direct, is selected from gamma and its lateral
+%    substitutions (lat_DecCmmF_gen).
+%  * Main theorem (Section 6, C_antiunif_is_complete): from the stronger
+%    C_antiunif_lat_complete, by measure induction with the step lemmas.
+%
+% Structure:
+%   1. C-equality: decomposition lemmas.
+%   2. Generalizers modulo C of a configuration.
+%   3. Renaming the range of a generalizer.
+%   4. Classification of generalizers on the first unsolved AUT, per rule.
+%   5. Completeness steps, per rule.
+%   6. Main theorem.
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+antiunif_C_completeness[(IMPORTING first_order_substitution)
+                        C_symbol: PRED[f_symbol]]: THEORY
+BEGIN
+
+  IMPORTING antiunif_C[C_symbol]
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 1. C-equality: decomposition %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% C-equal terms that are variables, constants or the unit are equal
+eq_C_atomic : LEMMA
+  FORALL (s, t : Term) :
+    (var?(s) OR const?(s) OR unit?(s)) AND eq_C(s, t) IMPLIES s = t
+
+% C-equal pairs are C-equal componentwise
+eq_C_pair_cases : LEMMA
+  FORALL (s, t : Term) :
+    pair?(s) AND eq_C(s, t) IMPLIES
+      pair?(t) AND eq_C(term1(s), term1(t)) AND eq_C(term2(s), term2(t))
+
+% C-equality preserves the head symbol; for a non-commutative head the
+% arguments are C-equal
+eq_C_app_nonC_cases : LEMMA
+  FORALL (s, t : Term) :
+    app?(s) AND NOT C_symbol(f_sym(s)) AND eq_C(s, t) IMPLIES
+      app?(t) AND f_sym(t) = f_sym(s) AND eq_C(arg(s), arg(t))
+
+% for a commutative head, the arguments are aligned directly or crosswise
+eq_C_app_C_cases : LEMMA
+  FORALL (s, t : Term) :
+    app?(s) AND C_symbol(f_sym(s)) AND eq_C(s, t) IMPLIES
+      app?(t) AND f_sym(t) = f_sym(s) AND pair?(arg(s)) AND pair?(arg(t)) AND
+      ((eq_C(term1(arg(s)), term1(arg(t))) AND eq_C(term2(arg(s)), term2(arg(t)))) OR
+       (eq_C(term1(arg(s)), term2(arg(t))) AND eq_C(term2(arg(s)), term1(arg(t)))))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 2. Generalizers modulo C of a configuration %%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% gamma generalizes modulo C the unsolved AUTs of c: it binds exactly the
+% unsolved labels and there are lateral C-substitutions tau_l, tau_r
+% instantiating gamma(X) into the sides of each AUT with label X, modulo C
+generalizer_C?(c : (validConfiguration?))(gamma : nice_C_sub) : bool =
+  labels(c`unsolved) = dom(gamma) AND
+  EXISTS (tau_l, tau_r : C_sub) :
+    FORALL (aut : AUT | member(aut, c`unsolved)) :
+      eq_C(subs(append(tau_l, gamma))(aut`label), aut`lhs) AND
+      eq_C(subs(append(tau_r, gamma))(aut`label), aut`rhs)
+
+% the lateral substitutions witnessing that gamma is a generalizer of c
+lateral_subs_C?(c : (validConfiguration?))(gamma : nice_C_sub)(tau_l, tau_r : C_sub) : bool =
+  FORALL (aut : AUT | member(aut, c`unsolved)) :
+    eq_C(subs(append(tau_l, gamma))(aut`label), aut`lhs) AND
+    eq_C(subs(append(tau_r, gamma))(aut`label), aut`rhs)
+
+generalizer_C_lateral_subs : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    EXISTS (tau_l, tau_r : C_sub) : lateral_subs_C?(c)(gamma)(tau_l, tau_r)
+
+% the empty substitution is the generalizer of a configuration without
+% unsolved AUTs, and every substitution is more general modulo C than any
+% other on the empty set of labels
+generalizer_C_null : LEMMA
+  FORALL (c : (validConfiguration?)) :
+    null?(c`unsolved) IMPLIES generalizer_C?(c)(null)
+
+more_general_C_emptyset : LEMMA
+  FORALL (delta, sigma : C_sub) : more_general_C?(delta, sigma, emptyset[variable])
+
+% more_general_C? on a set of variables is transitive
+more_general_C_trans_set : LEMMA
+  FORALL (sigma1, sigma2, sigma3 : C_sub, V1, V2 : finite_set[variable]) :
+    more_general_C?(sigma1, sigma2, V1) AND more_general_C?(sigma2, sigma3, V2) AND
+    subset?(V1, V2)
+    IMPLIES more_general_C?(sigma1, sigma3, V1)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 3. Renaming the range of a generalizer %%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% a generalizer can be replaced by an equally general one whose range
+% avoids a given finite set of variables (the variables of the current pair
+% of lists and the fresh labels of the next step)
+% restricting a C-substitution to a set of variables of its domain gives a
+% C-substitution
+subs_dom_img_C_sub : LEMMA
+  FORALL (theta : C_sub, V : finite_set[variable]) :
+    subset?(V, dom(theta)) AND disjoint?(V, vars(img(theta)(V))) IMPLIES
+      C_sub?(subs_dom_img(theta)(V))
+
+% the renaming of the range of gamma away from dom(gamma) and V
+ren_rho(gamma : nice_C_sub)(V : finite_set[variable]) : renaming =
+  disj_var_renaming(vars(img(gamma)), union(dom(gamma), V))
+
+% on dom(gamma), rename_vars_img_action coincides with rename_vars_img
+ren_action_agree : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable], X : variable) :
+    member(X, dom(gamma)) IMPLIES
+      subs(rename_vars_img_action(gamma)(V))(X) = subs(append(ren_rho(gamma)(V), gamma))(X)
+
+ren_action_nice : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable]) :
+    nice?(rename_vars_img_action(gamma)(V))
+
+ren_action_C_sub : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable]) :
+    C_sub?(rename_vars_img_action(gamma)(V))
+
+ren_inv_C_sub : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable]) :
+    nice?(ren_rho(gamma)(V)) AND C_sub?(inv_renaming(ren_rho(gamma)(V)))
+
+% the generalizer with renamed range
+ren_gen(gamma : nice_C_sub)(V : finite_set[variable]) : nice_C_sub =
+  rename_vars_img_action(gamma)(V)
+
+ren_gen_dom : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable]) :
+    dom(ren_gen(gamma)(V)) = dom(gamma)
+
+ren_gen_disjoint : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable]) :
+    disjoint?(vars(img(ren_gen(gamma)(V))), V)
+
+ren_gen_comp : LEMMA
+  FORALL (gamma : nice_C_sub, V : finite_set[variable], tau : sub, X : variable) :
+    member(X, dom(gamma)) IMPLIES
+      subs(append(append(tau, inv_renaming(ren_rho(gamma)(V))), ren_gen(gamma)(V)))(X) =
+        subs(append(tau, gamma))(X)
+
+ren_gen_generalizer : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), V : finite_set[variable]) :
+    generalizer_C?(c)(ren_gen(gamma)(V))
+
+ren_gen_more_general : LEMMA
+  FORALL (gamma : nice_C_sub, V, W : finite_set[variable]) :
+    subset?(W, dom(gamma)) IMPLIES
+      more_general_C?(gamma, ren_gen(gamma)(V), W) AND
+      more_general_C?(ren_gen(gamma)(V), gamma, W)
+
+gen_C_fresh_range : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), V : finite_set[variable]) :
+    EXISTS (gamma2 : (generalizer_C?(c))) :
+      disjoint?(vars(img(gamma2)), V) AND
+      more_general_C?(gamma, gamma2, labels(c`unsolved)) AND
+      more_general_C?(gamma2, gamma, labels(c`unsolved))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 4. Classification modulo C on the first unsolved AUT %%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% For DecF, DecP, Synt and Solve the shapes of gamma(X) are those of the
+% syntactic case, since C-equality preserves the outermost constructor.
+
+% composition of substitutions on a variable
+subs_append_var : LEMMA
+  FORALL (sigma, delta : C_sub, X : variable) :
+    subs(append(sigma, delta))(X) = subs(sigma)(subs(delta)(X))
+
+% a substitution preserves the outermost constructor of a non-variable term
+% and leaves constants and the unit unchanged
+subs_nonvar_kind : LEMMA
+  FORALL (sigma : C_sub, t : Term) :
+    NOT var?(t) IMPLIES
+      (const?(subs(sigma)(t)) IFF const?(t)) AND (unit?(subs(sigma)(t)) IFF unit?(t)) AND
+      (pair?(subs(sigma)(t)) IFF pair?(t)) AND (app?(subs(sigma)(t)) IFF app?(t)) AND
+      ((const?(t) OR unit?(t)) IMPLIES subs(sigma)(t) = t)
+
+% a term with C-instances l and r is a variable or has their outermost shape
+shape_of_C_instances : LEMMA
+  FORALL (u, l, r : Term, tau_l, tau_r : C_sub) :
+    eq_C(subs(tau_l)(u), l) AND eq_C(subs(tau_r)(u), r) IMPLIES
+      var?(u) OR
+      (app?(u) AND app?(l) AND app?(r) AND f_sym(l) = f_sym(u) AND f_sym(r) = f_sym(u)) OR
+      (pair?(u) AND pair?(l) AND pair?(r)) OR
+      ((const?(u) OR unit?(u)) AND l = u AND r = u)
+
+% the lateral substitutions of a generalizer on the first unsolved AUT
+gen_C_first_aut : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    cons?(c`unsolved) IMPLIES
+      LET aut = car(c`unsolved), u = subs(gamma)(aut`label) IN
+        EXISTS (tau_l, tau_r : C_sub) :
+          eq_C(subs(tau_l)(u), aut`lhs) AND eq_C(subs(tau_r)(u), aut`rhs)
+
+% shape of the generalization of the first unsolved AUT
+gen_C_first_shape : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    cons?(c`unsolved) IMPLIES
+      LET aut = car(c`unsolved), u = subs(gamma)(aut`label) IN
+        var?(u) OR
+        (app?(u) AND app?(aut`lhs) AND app?(aut`rhs) AND
+         f_sym(aut`lhs) = f_sym(u) AND f_sym(aut`rhs) = f_sym(u)) OR
+        (pair?(u) AND pair?(aut`lhs) AND pair?(aut`rhs)) OR
+        ((const?(u) OR unit?(u)) AND aut`lhs = u AND aut`rhs = u)
+
+DecF_C_classification : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    match_DecF_nonC_conf?(c) IMPLIES
+      LET X = car(c`unsolved)`label, u = subs(gamma)(X) IN
+        var?(u) OR (app?(u) AND f_sym(u) = f_sym(car(c`unsolved)`lhs))
+
+DecCmmF_C_classification : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    match_DecCmmF_conf?(c) IMPLIES
+      LET X = car(c`unsolved)`label, u = subs(gamma)(X) IN
+        var?(u) OR
+        (app?(u) AND f_sym(u) = f_sym(car(c`unsolved)`lhs) AND pair?(arg(u)))
+
+DecP_C_classification : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    match_DecP_conf?(c) IMPLIES
+      LET u = subs(gamma)(car(c`unsolved)`label) IN var?(u) OR pair?(u)
+
+Synt_C_classification : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    match_Synt_conf?(c) IMPLIES
+      LET u = subs(gamma)(car(c`unsolved)`label) IN
+        var?(u) OR u = car(c`unsolved)`lhs
+
+% an AUT in solved form is generalized by a variable
+Solve_C_classification : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    cons?(c`unsolved) AND match_Sol?(car(c`unsolved)) IMPLIES
+      var?(subs(gamma)(car(c`unsolved)`label))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 5. Completeness steps %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% complete_C_for?(plc)(c): every generalizer of c is above some final
+% configuration of antiunifyC(plc) derived from c. The main theorem says
+% that it holds for every configuration of plc`1; each step lemma transfers
+% it from a successor configuration of the first configuration of plc to
+% that configuration.
+
+complete_C_for?(plc : (valid_plc?))(c : (validConfiguration?)) : bool =
+  FORALL (gamma : (generalizer_C?(c))) :
+    EXISTS (nc : qs_normal_conf) :
+      member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND
+      more_general_C?(gamma, nc`substitution, labels(c`unsolved))
+
+% final configurations are kept by antiunifyC
+antiunifyC_final_mono : LEMMA
+  FORALL (plc : (valid_plc?)) : FORALL (c : (validConfiguration?)) :
+    member(c, plc`2) IMPLIES member(c, antiunifyC(plc)`2)
+
+% a configuration without unsolved AUTs is moved to the final list
+C_compl_normal : LEMMA
+  FORALL (plc : (valid_plc?)) :
+    cons?(plc`1) AND null?(car(plc`1)`unsolved) IMPLIES
+      complete_C_for?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5a. DecF %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Notation: c = car(plc`1) with first AUT X: f(l) =? f(r) (f not C),
+% cp = car(DecF(plc)`1) with first AUT Y: l =? r, Y fresh.
+% Plan: rename the range of gamma away from Y (gen_C_fresh_range); if
+% gamma(X) is a variable U, replace gamma by the less general gamma1 obtained
+% by instantiating U with f(W), W fresh (DecF_var_reduce); if gamma(X) = f(u),
+% the successor generalizer maps Y to u and agrees with gamma on the other
+% labels (DecF_gen_app, DecF_app_case).
+
+% the variable Y does not occur in the range of gamma
+avoids_var?(gamma : sub, Y : variable) : bool =
+  FORALL (Z : variable) : member(Z, dom(gamma)) IMPLIES NOT member(Y, vars(subs(gamma)(Z)))
+
+% one step of antiunifyC
+antiunifyC_DecF_step : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1))) :
+    antiunifyC(DecF(plc))`2 = antiunifyC(plc)`2
+
+DecF_ancestor : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          nc : (validConfiguration?)) :
+    ancestor?(car(DecF(plc)`1), nc) IMPLIES ancestor?(car(plc`1), nc)
+
+% the value of a descendant substitution on the decomposed label
+DecF_nc_value : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          nc : (validConfiguration?)) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1),
+        X = car(c`unsolved)`label, Y = car(cp`unsolved)`label IN
+      ancestor?(cp, nc) IMPLIES
+        subs(nc`substitution)(X) =
+          app(f_sym(car(c`unsolved)`lhs), subs(nc`substitution)(Y))
+
+% the fresh label of DecF is not a variable of the first configuration
+DecF_fresh_label : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1))) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1) IN
+      car(cp`unsolved)`label = freshLabel(vars(plc)) AND
+      NOT member(car(cp`unsolved)`label, vars(c)) AND
+      car(cp`unsolved)`lhs = arg(car(c`unsolved)`lhs) AND
+      car(cp`unsolved)`rhs = arg(car(c`unsolved)`rhs) AND
+      cdr(cp`unsolved) = cdr(c`unsolved)
+
+% restricting a C-substitution theta to a set of labels V gives a nice
+% C-substitution with domain V and the values of theta on V
+restrict_nice_C : LEMMA
+  FORALL (theta : C_sub, V : finite_set[variable]) :
+    (FORALL (Z, W : variable) : member(Z, V) AND member(W, V) IMPLIES
+       subs(theta)(Z) /= variable(Z) AND NOT member(W, vars(subs(theta)(Z)))) IMPLIES
+    EXISTS (g : nice_C_sub) : dom(g) = V AND
+      (FORALL (Z : variable) : member(Z, V) IMPLIES subs(g)(Z) = subs(theta)(Z))
+
+% generalizers modulo C, with the lateral substitutions applied to the values
+gen_C_intro : LEMMA
+  FORALL (c : (validConfiguration?), g : nice_C_sub, tau_l, tau_r : C_sub) :
+    labels(c`unsolved) = dom(g) AND
+    (FORALL (aut : AUT) : member(aut, c`unsolved) IMPLIES
+       eq_C(subs(tau_l)(subs(g)(aut`label)), aut`lhs) AND
+       eq_C(subs(tau_r)(subs(g)(aut`label)), aut`rhs))
+    IMPLIES generalizer_C?(c)(g)
+
+gen_C_elim : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    labels(c`unsolved) = dom(gamma) AND
+    EXISTS (tau_l, tau_r : C_sub) :
+      FORALL (aut : AUT) : member(aut, c`unsolved) IMPLIES
+        eq_C(subs(tau_l)(subs(gamma)(aut`label)), aut`lhs) AND
+        eq_C(subs(tau_r)(subs(gamma)(aut`label)), aut`rhs)
+
+% extending a substitution by a binding for a fresh variable
+subs_cons_fresh : LEMMA
+  FORALL (gamma : sub, Y, Z : variable, u : first_order_term) :
+    NOT member(Y, dom(gamma)) AND avoids_var?(gamma, Y) IMPLIES
+      subs(cons((Y, u), gamma))(Z) = IF Z = Y THEN u ELSE subs(gamma)(Z) ENDIF
+
+% the range of a nice substitution avoids its domain
+nice_dom_vars : LEMMA
+  FORALL (gamma : sub, Z, W : variable) :
+    nice?(gamma) AND member(Z, dom(gamma)) AND member(W, dom(gamma)) IMPLIES
+      NOT member(W, vars(subs(gamma)(Z)))
+
+% unsolved labels are variables of the configuration
+labels_in_vars : LEMMA
+  FORALL (c : (validConfiguration?), Z : variable) :
+    member(Z, labels(c`unsolved)) IMPLIES member(Z, vars(c))
+
+labels_car_cdr : LEMMA
+  FORALL (laut : list[AUT]) :
+    cons?(laut) IMPLIES labels(laut) = add(car(laut)`label, labels(cdr(laut)))
+
+member_car_cdr : LEMMA
+  FORALL (laut : list[AUT], aut : AUT) :
+    cons?(laut) AND member(aut, laut) IMPLIES aut = car(laut) OR member(aut, cdr(laut))
+
+member_car_AUT : LEMMA
+  FORALL (laut : list[AUT]) : cons?(laut) IMPLIES member(car(laut), laut)
+
+% a substitution acts on applications argumentwise
+subs_arg : LEMMA
+  FORALL (sigma : sub, t : first_order_term) :
+    app?(t) IMPLIES
+      app?(subs(sigma)(t)) AND f_sym(subs(sigma)(t)) = f_sym(t) AND
+      arg(subs(sigma)(t)) = subs(sigma)(arg(t))
+
+% the side condition of restrict_nice_C for the extension by a fresh label
+ext_nice_C_pre : LEMMA
+  FORALL (gamma : sub, X, Y, Z, W : variable, A : first_order_term, D : finite_set[variable]) :
+    nice?(gamma) AND member(X, dom(gamma)) AND subset?(D, dom(gamma)) AND
+    NOT member(Y, dom(gamma)) AND avoids_var?(gamma, Y) AND
+    subset?(vars(A), vars(subs(gamma)(X))) AND
+    (Z = Y OR member(Z, D)) AND (W = Y OR member(W, D)) IMPLIES
+      (IF Z = Y THEN A ELSE subs(gamma)(Z) ENDIF) /= variable(Z) AND
+      NOT member(W, vars(IF Z = Y THEN A ELSE subs(gamma)(Z) ENDIF))
+
+% extending a nice C-substitution by a fresh label Y bound to a term whose
+% variables occur in the value of a domain label X
+ext_nice_C : LEMMA
+  FORALL (gamma : nice_C_sub, X, Y : variable, A : C_term, D : finite_set[variable]) :
+    member(X, dom(gamma)) AND subset?(D, dom(gamma)) AND NOT member(Y, dom(gamma)) AND
+    avoids_var?(gamma, Y) AND subset?(vars(A), vars(subs(gamma)(X))) IMPLIES
+    EXISTS (g : nice_C_sub) : dom(g) = add(Y, D) AND subs(g)(Y) = A AND
+      (FORALL (Z : variable) : member(Z, D) IMPLIES subs(g)(Z) = subs(gamma)(Z))
+
+% members of the tail are members of the list
+member_cdr_AUT : LEMMA
+  FORALL (laut : list[AUT], aut : AUT) :
+    cons?(laut) AND member(aut, cdr(laut)) IMPLIES member(aut, laut)
+
+% decomposition of a non-commutative application under a lateral substitution
+DecF_head_aut : LEMMA
+  FORALL (tau : C_sub, u, t : Term) :
+    app?(u) AND NOT C_symbol(f_sym(u)) AND eq_C(subs(tau)(u), t) IMPLIES
+      app?(t) AND eq_C(subs(tau)(arg(u)), arg(t))
+
+% the successor generalizer, stated for configurations c, cp related as by DecF
+DecF_gen_app_aux : LEMMA
+  FORALL (c, cp : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    cons?(c`unsolved) AND cons?(cp`unsolved) AND
+    app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+    NOT member(car(cp`unsolved)`label, vars(c)) AND
+    car(cp`unsolved)`lhs = arg(car(c`unsolved)`lhs) AND
+    car(cp`unsolved)`rhs = arg(car(c`unsolved)`rhs) AND
+    cdr(cp`unsolved) = cdr(c`unsolved) AND
+    app?(subs(gamma)(car(c`unsolved)`label)) AND
+    NOT C_symbol(f_sym(subs(gamma)(car(c`unsolved)`label))) AND
+    avoids_var?(gamma, car(cp`unsolved)`label) IMPLIES
+      EXISTS (gamma2 : (generalizer_C?(cp))) :
+        subs(gamma2)(car(cp`unsolved)`label) = arg(subs(gamma)(car(c`unsolved)`label)) AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z))
+
+% shape facts of a configuration to which DecF applies
+DecF_nonC_facts : LEMMA
+  FORALL (c : (validConfiguration?)) :
+    match_DecF_nonC_conf?(c) IMPLIES
+      cons?(c`unsolved) AND app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+      NOT C_symbol(f_sym(car(c`unsolved)`lhs))
+
+% application case: the successor generalizer
+DecF_gen_app : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1),
+        X = car(c`unsolved)`label, Y = car(cp`unsolved)`label IN
+      avoids_var?(gamma, Y) AND app?(subs(gamma)(X)) IMPLIES
+        EXISTS (gamma2 : (generalizer_C?(cp))) :
+          subs(gamma2)(Y) = arg(subs(gamma)(X)) AND
+          (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+             subs(gamma2)(Z) = subs(gamma)(Z))
+
+% the application case in terms of substitutions only
+DecF_app_case_aux : LEMMA
+  FORALL (gamma, gamma2, sg : C_sub, X, Y : variable, D : finite_set[variable], f : f_symbol) :
+    app?(subs(gamma)(X)) AND f_sym(subs(gamma)(X)) = f AND
+    subs(gamma2)(Y) = arg(subs(gamma)(X)) AND
+    (FORALL (Z : variable) : member(Z, D) IMPLIES subs(gamma2)(Z) = subs(gamma)(Z)) AND
+    subs(sg)(X) = app(f, subs(sg)(Y)) AND
+    more_general_C?(gamma2, sg, add(Y, D)) IMPLIES
+      more_general_C?(gamma, sg, add(X, D))
+
+DecF_app_case : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1),
+        X = car(c`unsolved)`label, Y = car(cp`unsolved)`label IN
+      avoids_var?(gamma, Y) AND app?(subs(gamma)(X)) AND
+      complete_C_for?(DecF(plc))(cp) IMPLIES
+        EXISTS (nc : qs_normal_conf) :
+          member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND
+          more_general_C?(gamma, nc`substitution, labels(c`unsolved))
+
+% instantiating U by f(W) and extending the lateral substitution by W -> a,
+% where tau(U) = f(a), does not change the instances
+% (variable case)
+subs_rho_extend_var : LEMMA
+  FORALL (tau : sub, U, W, Z : variable, f : f_symbol) :
+    W /= U AND W /= Z AND NOT member(W, dom(tau)) AND
+    NOT member(W, vars(img(tau))) AND app?(subs(tau)(U)) AND f_sym(subs(tau)(U)) = f
+    IMPLIES
+      subs(cons((W, arg(subs(tau)(U))), tau))(subs(cons((U, app(f, variable(W))), null))(variable(Z))) =
+        subs(tau)(variable(Z))
+
+subs_rho_extend : LEMMA
+  FORALL (tau : sub, U, W : variable, f : f_symbol, s : first_order_term) :
+    W /= U AND NOT member(W, vars(s)) AND NOT member(W, dom(tau)) AND
+    NOT member(W, vars(img(tau))) AND app?(subs(tau)(U)) AND f_sym(subs(tau)(U)) = f
+    IMPLIES
+      subs(cons((W, arg(subs(tau)(U))), tau))(subs(cons((U, app(f, variable(W))), null))(s)) =
+        subs(tau)(s)
+
+% variables of a term instantiated by U -> f(W)
+vars_rho : LEMMA
+  FORALL (U, W, Z : variable, f : f_symbol, t : first_order_term) :
+    U /= W AND member(Z, vars(subs(cons((U, app(f, variable(W))), null))(t))) IMPLIES
+      Z = W OR (Z /= U AND member(Z, vars(t)))
+
+% the heads of the sides of a DecF AUT coincide
+DecF_nonC_rhs : LEMMA
+  FORALL (c : (validConfiguration?)) :
+    match_DecF_nonC_conf?(c) IMPLIES
+      cons?(c`unsolved) AND app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+      f_sym(car(c`unsolved)`rhs) = f_sym(car(c`unsolved)`lhs)
+
+% the side condition of restrict_nice_C for gamma instantiated by U -> f(W)
+rho_restrict_pre : LEMMA
+  FORALL (gamma : sub, U, W, Z, Z2 : variable, f : f_symbol) :
+    nice?(gamma) AND U /= W AND NOT member(W, dom(gamma)) AND
+    member(Z, dom(gamma)) AND member(Z2, dom(gamma)) IMPLIES
+      subs(cons((U, app(f, variable(W))), null))(subs(gamma)(Z)) /= variable(Z) AND
+      NOT member(Z2, vars(subs(cons((U, app(f, variable(W))), null))(subs(gamma)(Z))))
+
+% the substitution U -> f(W): value at U, C-substitution, and the action on
+% a variable written as a variable or as a term
+rho_at_U : LEMMA
+  FORALL (U, W : variable, f : f_symbol) :
+    subs(cons((U, app(f, variable(W))), null))(variable(U)) = app(f, variable(W))
+
+rho_C_sub : LEMMA
+  FORALL (U, W : variable, f : f_symbol) :
+    NOT C_symbol(f) IMPLIES C_sub?(cons((U, app(f, variable(W))), null))
+
+subs_var_term : LEMMA
+  FORALL (sigma : sub, X : variable) : subs(sigma)(X) = subs(sigma)(variable(X))
+
+% a variable fresh for two variables and six finite sets
+fresh_var_6 : LEMMA
+  FORALL (Y, U : variable, A, B, C, D, E, G : finite_set[variable]) :
+    EXISTS (W : variable) :
+      W /= Y AND W /= U AND NOT member(W, A) AND NOT member(W, B) AND
+      NOT member(W, C) AND NOT member(W, D) AND NOT member(W, E) AND NOT member(W, G)
+
+% the variable case, stated for configurations
+DecF_var_reduce_aux : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), Y : variable) :
+    cons?(c`unsolved) AND app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+    NOT C_symbol(f_sym(car(c`unsolved)`lhs)) AND
+    f_sym(car(c`unsolved)`rhs) = f_sym(car(c`unsolved)`lhs) AND
+    avoids_var?(gamma, Y) AND var?(subs(gamma)(car(c`unsolved)`label)) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c))) :
+        avoids_var?(gamma1, Y) AND app?(subs(gamma1)(car(c`unsolved)`label)) AND
+        more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+% variable case: gamma is more general than a generalizer gamma1 with
+% gamma1(X) = f(W)
+DecF_var_reduce : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1),
+        X = car(c`unsolved)`label, Y = car(cp`unsolved)`label IN
+      avoids_var?(gamma, Y) AND var?(subs(gamma)(X)) IMPLIES
+        EXISTS (gamma1 : (generalizer_C?(c))) :
+          avoids_var?(gamma1, Y) AND app?(subs(gamma1)(X)) AND
+          more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+% a range disjoint from {Y} avoids Y
+avoids_var_disjoint : LEMMA
+  FORALL (gamma : sub, Y : variable) :
+    disjoint?(vars(img(gamma)), singleton(Y)) IMPLIES avoids_var?(gamma, Y)
+
+C_compl_DecF : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1))) :
+    complete_C_for?(DecF(plc))(car(DecF(plc)`1)) IMPLIES
+      complete_C_for?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5a'. Two fresh variables (shared by DecP and DecCmmF) %%%%%%%%%%
+% DecP and DecCmmF decompose an AUT into two AUTs with fresh labels Y1, Y2.
+% The two arguments of 5a (extension of the generalizer by the fresh labels,
+% and instantiation of a variable by a term over fresh variables) are stated
+% here for a generic binary term constructor F, to be instantiated with
+% pair and with LAMBDA (s1, s2) : app(f, pair(s1, s2)).
+
+% substitutions that agree on the variables of a term agree on the term
+subs_agree_term : LEMMA
+  FORALL (s : first_order_term) : FORALL (sg, tau : sub) :
+    (FORALL (Z : variable) : member(Z, vars(s)) IMPLIES subs(sg)(Z) = subs(tau)(Z)) IMPLIES
+      subs(sg)(s) = subs(tau)(s)
+
+% a variable avoided by tau occurs only in its own instance
+avoids_value : LEMMA
+  FORALL (tau : sub, U, W : variable) :
+    avoids_var?(tau, W) AND W /= U IMPLIES NOT member(W, vars(subs(tau)(U)))
+
+% a variable fresh for three substitutions, a finite set and a variable
+fresh_avoid : LEMMA
+  FORALL (g, tl, tr : sub, V : finite_set[variable], U : variable) :
+    EXISTS (W : variable) :
+      W /= U AND NOT member(W, V) AND
+      NOT member(W, dom(g)) AND NOT member(W, dom(tl)) AND NOT member(W, dom(tr)) AND
+      avoids_var?(g, W) AND avoids_var?(tl, W) AND avoids_var?(tr, W)
+
+% extending a substitution by bindings for two fresh variables
+subs_cons2_fresh : LEMMA
+  FORALL (tau : sub, W1, W2, Z : variable, a1, a2 : first_order_term) :
+    W1 /= W2 AND NOT member(W1, dom(tau)) AND NOT member(W2, dom(tau)) AND
+    avoids_var?(tau, W1) AND avoids_var?(tau, W2) AND NOT member(W1, vars(a2)) IMPLIES
+      subs(cons((W1, a1), cons((W2, a2), tau)))(Z) =
+        IF Z = W1 THEN a1 ELSIF Z = W2 THEN a2 ELSE subs(tau)(Z) ENDIF
+
+% the substitution with the single binding U -> t
+one_bind(U : variable, t : first_order_term) : sub = cons((U, t), null)
+
+one_bind_value : LEMMA
+  FORALL (U, Z : variable, t : first_order_term) :
+    subs(one_bind(U, t))(Z) = IF Z = U THEN t ELSE variable(Z) ENDIF
+
+one_bind_vars : LEMMA
+  FORALL (U, Z : variable, t, s : first_order_term) :
+    member(Z, vars(subs(one_bind(U, t))(s))) IMPLIES
+      member(Z, vars(t)) OR (Z /= U AND member(Z, vars(s)))
+
+one_bind_C_sub : LEMMA
+  FORALL (U : variable, t : Term) : C_sub?(one_bind(U, t))
+
+% instantiating U by t and extending tau on two fresh variables so that the
+% instance of t is tau(U) does not change the instances by tau
+one_bind_extend2 : LEMMA
+  FORALL (tau : sub, U, W1, W2 : variable, a1, a2, t, s : first_order_term) :
+    W1 /= W2 AND NOT member(W1, dom(tau)) AND NOT member(W2, dom(tau)) AND
+    avoids_var?(tau, W1) AND avoids_var?(tau, W2) AND NOT member(W1, vars(a2)) AND
+    NOT member(W1, vars(s)) AND NOT member(W2, vars(s)) AND
+    subs(cons((W1, a1), cons((W2, a2), tau)))(t) = subs(tau)(U) IMPLIES
+      subs(cons((W1, a1), cons((W2, a2), tau)))(subs(one_bind(U, t))(s)) = subs(tau)(s)
+
+% binary term constructors compatible with substitutions, variables, C-terms
+C_shape2?(F : [[first_order_term, first_order_term] -> first_order_term]) : bool =
+  (FORALL (sigma : sub, s1, s2 : first_order_term) :
+     subs(sigma)(F(s1, s2)) = F(subs(sigma)(s1), subs(sigma)(s2))) AND
+  (FORALL (s1, s2 : first_order_term) : vars(F(s1, s2)) = union(vars(s1), vars(s2))) AND
+  (FORALL (s1, s2 : Term) : C_term?(F(s1, s2)))
+
+% the two instances of F used by DecP and DecCmmF
+C_shape2_pair : LEMMA C_shape2?(LAMBDA (s1, s2 : first_order_term) : pair(s1, s2))
+
+C_shape2_app : LEMMA
+  FORALL (f : f_symbol) :
+    C_shape2?(LAMBDA (s1, s2 : first_order_term) : app(f, pair(s1, s2)))
+
+% the side condition of restrict_nice_C for gamma instantiated by U -> t
+one_bind_restrict_pre : LEMMA
+  FORALL (gamma : sub, U, Z, Z2 : variable, t : first_order_term) :
+    nice?(gamma) AND
+    (FORALL (W : variable) : member(W, vars(t)) IMPLIES NOT member(W, dom(gamma))) AND
+    member(Z, dom(gamma)) AND member(Z2, dom(gamma)) IMPLIES
+      subs(one_bind(U, t))(subs(gamma)(Z)) /= variable(Z) AND
+      NOT member(Z2, vars(subs(one_bind(U, t))(subs(gamma)(Z))))
+
+% instantiating a generalizer by U -> t gives a less general generalizer,
+% provided its instances by some lateral substitutions are still the AUTs
+inst_gen : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), U : variable, t : Term,
+          tl2, tr2 : C_sub) :
+    (FORALL (W : variable) : member(W, vars(t)) IMPLIES NOT member(W, dom(gamma))) AND
+    (FORALL (aut : AUT) : member(aut, c`unsolved) IMPLIES
+       eq_C(subs(tl2)(subs(one_bind(U, t))(subs(gamma)(aut`label))), aut`lhs) AND
+       eq_C(subs(tr2)(subs(one_bind(U, t))(subs(gamma)(aut`label))), aut`rhs)) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c))) :
+        (FORALL (Z : variable) : member(Z, labels(c`unsolved)) IMPLIES
+           subs(gamma1)(Z) = subs(one_bind(U, t))(subs(gamma)(Z))) AND
+        more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+% extending tau on W1, W2 by the arguments of tau(U) = F(a1, a2)
+shape2_extend : LEMMA
+  FORALL (tau : C_sub, F : (C_shape2?), U, W1, W2 : variable, a1, a2 : Term) :
+    W1 /= W2 AND W1 /= U AND NOT member(W1, dom(tau)) AND NOT member(W2, dom(tau)) AND
+    avoids_var?(tau, W1) AND avoids_var?(tau, W2) AND subs(tau)(U) = F(a1, a2) IMPLIES
+      NOT member(W1, vars(a2)) AND
+      C_sub?(cons((W1, a1), cons((W2, a2), tau))) AND
+      subs(cons((W1, a1), cons((W2, a2), tau)))(F(variable(W1), variable(W2))) = subs(tau)(U)
+
+% variable case: if gamma(X) is a variable and every term C-equal to a side of
+% the first AUT has the shape F, then gamma is more general than a generalizer
+% gamma1 with gamma1(X) = F(W1, W2)
+var_reduce2 : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)),
+          F : (C_shape2?), V : finite_set[variable]) :
+    cons?(c`unsolved) AND var?(subs(gamma)(car(c`unsolved)`label)) AND
+    (FORALL (s : Term) :
+       eq_C(s, car(c`unsolved)`lhs) OR eq_C(s, car(c`unsolved)`rhs) IMPLIES
+         EXISTS (a1, a2 : Term) : s = F(a1, a2)) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), W1, W2 : variable) :
+        subs(gamma1)(car(c`unsolved)`label) = F(variable(W1), variable(W2)) AND
+        (FORALL (Y : variable) : member(Y, V) AND avoids_var?(gamma, Y) IMPLIES
+           avoids_var?(gamma1, Y)) AND
+        more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+% extending a nice C-substitution by two fresh labels Y1, Y2 bound to terms
+% whose variables occur in the value of a domain label X
+ext2_nice_C : LEMMA
+  FORALL (gamma : nice_C_sub, X, Y1, Y2 : variable, A1, A2 : C_term,
+          D : finite_set[variable]) :
+    member(X, dom(gamma)) AND subset?(D, dom(gamma)) AND
+    NOT member(Y1, dom(gamma)) AND NOT member(Y2, dom(gamma)) AND Y1 /= Y2 AND
+    avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND
+    subset?(vars(A1), vars(subs(gamma)(X))) AND subset?(vars(A2), vars(subs(gamma)(X))) IMPLIES
+    EXISTS (g : nice_C_sub) : dom(g) = add(Y1, add(Y2, D)) AND
+      subs(g)(Y1) = A1 AND subs(g)(Y2) = A2 AND
+      (FORALL (Z : variable) : member(Z, D) IMPLIES subs(g)(Z) = subs(gamma)(Z))
+
+% the successor generalizer for two fresh labels Y1, Y2 bound to A1, A2; the
+% lateral substitutions are given, since DecCmmF chooses cp and A1, A2 from them
+gen2_aux : LEMMA
+  FORALL (c, cp : (validConfiguration?), gamma : nice_C_sub, tl, tr : C_sub, A1, A2 : Term) :
+    cons?(c`unsolved) AND cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+    labels(c`unsolved) = dom(gamma) AND
+    (FORALL (aut : AUT) : member(aut, cdr(c`unsolved)) IMPLIES
+       eq_C(subs(tl)(subs(gamma)(aut`label)), aut`lhs) AND
+       eq_C(subs(tr)(subs(gamma)(aut`label)), aut`rhs)) AND
+    NOT member(car(cp`unsolved)`label, vars(c)) AND
+    NOT member(car(cdr(cp`unsolved))`label, vars(c)) AND
+    car(cp`unsolved)`label /= car(cdr(cp`unsolved))`label AND
+    cdr(cdr(cp`unsolved)) = cdr(c`unsolved) AND
+    avoids_var?(gamma, car(cp`unsolved)`label) AND
+    avoids_var?(gamma, car(cdr(cp`unsolved))`label) AND
+    subset?(vars(A1), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    subset?(vars(A2), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    eq_C(subs(tl)(A1), car(cp`unsolved)`lhs) AND
+    eq_C(subs(tr)(A1), car(cp`unsolved)`rhs) AND
+    eq_C(subs(tl)(A2), car(cdr(cp`unsolved))`lhs) AND
+    eq_C(subs(tr)(A2), car(cdr(cp`unsolved))`rhs) IMPLIES
+      EXISTS (gamma2 : (generalizer_C?(cp))) :
+        subs(gamma2)(car(cp`unsolved)`label) = A1 AND
+        subs(gamma2)(car(cdr(cp`unsolved))`label) = A2 AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z))
+
+%%%%%%%%%%%%%% 5a''. DecCmmF %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Notation: c = car(plc`1) with first AUT X: f(l1, l2) =? f(r1, r2), f in C,
+% cx = car(DecCmmF(plc)`1), crossed:  Y3: l1 =? r2, Y4: l2 =? r1,
+% cd = car(cdr(DecCmmF(plc)`1)), direct:  Y1: l1 =? r1, Y2: l2 =? r2.
+
+% shape facts of a configuration to which DecCmmF applies
+DecCmmF_facts : LEMMA
+  FORALL (c : (validConfiguration?)) :
+    match_DecCmmF_conf?(c) IMPLIES
+      cons?(c`unsolved) AND app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+      C_symbol(f_sym(car(c`unsolved)`lhs)) AND
+      f_sym(car(c`unsolved)`rhs) = f_sym(car(c`unsolved)`lhs) AND
+      pair?(arg(car(c`unsolved)`lhs)) AND pair?(arg(car(c`unsolved)`rhs))
+
+% the fresh labels and the new AUTs of the crossed configuration
+DecCmmF_fresh_label_x : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+    LET c = car(plc`1), cp = car(DecCmmF(plc)`1) IN
+      cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+      NOT member(car(cp`unsolved)`label, vars(c)) AND
+      NOT member(car(cdr(cp`unsolved))`label, vars(c)) AND
+      car(cp`unsolved)`label /= car(cdr(cp`unsolved))`label AND
+      car(cp`unsolved)`lhs = term1(arg(car(c`unsolved)`lhs)) AND
+      car(cp`unsolved)`rhs = term2(arg(car(c`unsolved)`rhs)) AND
+      car(cdr(cp`unsolved))`lhs = term2(arg(car(c`unsolved)`lhs)) AND
+      car(cdr(cp`unsolved))`rhs = term1(arg(car(c`unsolved)`rhs)) AND
+      cdr(cdr(cp`unsolved)) = cdr(c`unsolved)
+
+% the fresh labels and the new AUTs of the direct configuration
+DecCmmF_fresh_label_d : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+    LET c = car(plc`1), cp = car(cdr(DecCmmF(plc)`1)) IN
+      cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+      NOT member(car(cp`unsolved)`label, vars(c)) AND
+      NOT member(car(cdr(cp`unsolved))`label, vars(c)) AND
+      car(cp`unsolved)`label /= car(cdr(cp`unsolved))`label AND
+      car(cp`unsolved)`lhs = term1(arg(car(c`unsolved)`lhs)) AND
+      car(cp`unsolved)`rhs = term1(arg(car(c`unsolved)`rhs)) AND
+      car(cdr(cp`unsolved))`lhs = term2(arg(car(c`unsolved)`lhs)) AND
+      car(cdr(cp`unsolved))`rhs = term2(arg(car(c`unsolved)`rhs)) AND
+      cdr(cdr(cp`unsolved)) = cdr(c`unsolved)
+
+% unsolved labels are not in the domain of the substitution
+unsolved_not_dom : LEMMA
+  FORALL (c : (validConfiguration?), Z : variable) :
+    member(Z, labels(c`unsolved)) IMPLIES subs(c`substitution)(Z) = variable(Z)
+
+% the substitutions of the two successors on the unsolved labels of c
+DecCmmF_value : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          cp : (validConfiguration?), Z : variable) :
+    (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+    member(Z, labels(car(plc`1)`unsolved)) AND Z /= car(car(plc`1)`unsolved)`label IMPLIES
+      subs(cp`substitution)(Z) = variable(Z)
+
+% the values of g composed with the substitution of a successor on the unsolved
+% labels of c
+DecCmmF_delta : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          cp : (validConfiguration?), g : C_sub) :
+    (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+    cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+    app?(car(car(plc`1)`unsolved)`lhs) IMPLIES
+      C_sub?(append(g, cp`substitution)) AND
+      subs(append(g, cp`substitution))(car(car(plc`1)`unsolved)`label) =
+        app(f_sym(car(car(plc`1)`unsolved)`lhs),
+            pair(subs(g)(car(cp`unsolved)`label), subs(g)(car(cdr(cp`unsolved))`label))) AND
+      (FORALL (Z : variable) :
+         member(Z, labels(car(plc`1)`unsolved)) AND Z /= car(car(plc`1)`unsolved)`label IMPLIES
+           subs(append(g, cp`substitution))(Z) = subs(g)(Z))
+
+% decomposition of a commutative application under a lateral substitution
+DecCmmF_head_aut : LEMMA
+  FORALL (tau : C_sub, u, t : Term) :
+    app?(u) AND C_symbol(f_sym(u)) AND pair?(arg(u)) AND eq_C(subs(tau)(u), t) IMPLIES
+      app?(t) AND pair?(arg(t)) AND
+      ((eq_C(subs(tau)(term1(arg(u))), term1(arg(t))) AND
+        eq_C(subs(tau)(term2(arg(u))), term2(arg(t)))) OR
+       (eq_C(subs(tau)(term1(arg(u))), term2(arg(t))) AND
+        eq_C(subs(tau)(term2(arg(u))), term1(arg(t)))))
+
+% application case for configurations c, cx, cd related as by DecCmmF: the
+% lateral substitutions of gamma select the branch and the order of u1, u2
+DecCmmF_sel_aux : LEMMA
+  FORALL (c, cx, cd : (validConfiguration?), gamma : nice_C_sub, tl, tr : C_sub,
+          l1, l2, r1, r2, u1, u2 : Term) :
+    cons?(c`unsolved) AND
+    cons?(cx`unsolved) AND cons?(cdr(cx`unsolved)) AND
+    cons?(cd`unsolved) AND cons?(cdr(cd`unsolved)) AND
+    labels(c`unsolved) = dom(gamma) AND
+    (FORALL (aut : AUT) : member(aut, cdr(c`unsolved)) IMPLIES
+       eq_C(subs(tl)(subs(gamma)(aut`label)), aut`lhs) AND
+       eq_C(subs(tr)(subs(gamma)(aut`label)), aut`rhs)) AND
+    NOT member(car(cx`unsolved)`label, vars(c)) AND
+    NOT member(car(cdr(cx`unsolved))`label, vars(c)) AND
+    car(cx`unsolved)`label /= car(cdr(cx`unsolved))`label AND
+    NOT member(car(cd`unsolved)`label, vars(c)) AND
+    NOT member(car(cdr(cd`unsolved))`label, vars(c)) AND
+    car(cd`unsolved)`label /= car(cdr(cd`unsolved))`label AND
+    cdr(cdr(cx`unsolved)) = cdr(c`unsolved) AND cdr(cdr(cd`unsolved)) = cdr(c`unsolved) AND
+    car(cx`unsolved)`lhs = l1 AND car(cx`unsolved)`rhs = r2 AND
+    car(cdr(cx`unsolved))`lhs = l2 AND car(cdr(cx`unsolved))`rhs = r1 AND
+    car(cd`unsolved)`lhs = l1 AND car(cd`unsolved)`rhs = r1 AND
+    car(cdr(cd`unsolved))`lhs = l2 AND car(cdr(cd`unsolved))`rhs = r2 AND
+    avoids_var?(gamma, car(cx`unsolved)`label) AND
+    avoids_var?(gamma, car(cdr(cx`unsolved))`label) AND
+    avoids_var?(gamma, car(cd`unsolved)`label) AND
+    avoids_var?(gamma, car(cdr(cd`unsolved))`label) AND
+    subset?(vars(u1), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    subset?(vars(u2), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    ((eq_C(subs(tl)(u1), l1) AND eq_C(subs(tl)(u2), l2)) OR
+     (eq_C(subs(tl)(u1), l2) AND eq_C(subs(tl)(u2), l1))) AND
+    ((eq_C(subs(tr)(u1), r1) AND eq_C(subs(tr)(u2), r2)) OR
+     (eq_C(subs(tr)(u1), r2) AND eq_C(subs(tr)(u2), r1))) IMPLIES
+      EXISTS (cp : (validConfiguration?), gamma2 : nice_C_sub) :
+        (cp = cx OR cp = cd) AND generalizer_C?(cp)(gamma2) AND
+        ((subs(gamma2)(car(cp`unsolved)`label) = u1 AND
+          subs(gamma2)(car(cdr(cp`unsolved))`label) = u2) OR
+         (subs(gamma2)(car(cp`unsolved)`label) = u2 AND
+          subs(gamma2)(car(cdr(cp`unsolved))`label) = u1)) AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z))
+
+% delta agrees with gamma up to swapping the arguments of a commutative symbol
+DecCmmF_mg_aux : LEMMA
+  FORALL (gamma, delta : C_sub, X : variable, D : finite_set[variable], f : f_symbol,
+          u1, u2, v1, v2 : Term) :
+    C_symbol(f) AND subs(gamma)(X) = app(f, pair(u1, u2)) AND
+    subs(delta)(X) = app(f, pair(v1, v2)) AND
+    ((v1 = u1 AND v2 = u2) OR (v1 = u2 AND v2 = u1)) AND
+    (FORALL (Z : variable) : member(Z, D) AND Z /= X IMPLIES
+       subs(delta)(Z) = subs(gamma)(Z)) IMPLIES
+      more_general_C?(gamma, delta, add(X, D))
+
+% the conclusion of DecCmmF_select when gamma(X) is an application and the
+% range of gamma avoids the four fresh labels
+DecCmmF_select_app : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cx = car(DecCmmF(plc)`1), cd = car(cdr(DecCmmF(plc)`1)) IN
+      app?(subs(gamma)(car(c`unsolved)`label)) AND
+      avoids_var?(gamma, car(cx`unsolved)`label) AND
+      avoids_var?(gamma, car(cdr(cx`unsolved))`label) AND
+      avoids_var?(gamma, car(cd`unsolved)`label) AND
+      avoids_var?(gamma, car(cdr(cd`unsolved))`label) IMPLIES
+        EXISTS (cp : (validConfiguration?), gamma2 : nice_C_sub) :
+          (cp = cx OR cp = cd) AND generalizer_C?(cp)(gamma2) AND
+          more_general_C?(gamma, append(gamma2, cp`substitution), labels(c`unsolved))
+
+% variable case: gamma is more general than a generalizer gamma1 with
+% gamma1(X) = f(W1, W2)
+DecCmmF_var_reduce : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), V : finite_set[variable]) :
+    LET c = car(plc`1), X = car(c`unsolved)`label IN
+      var?(subs(gamma)(X)) IMPLIES
+        EXISTS (gamma1 : (generalizer_C?(c))) :
+          app?(subs(gamma1)(X)) AND
+          (FORALL (Y : variable) : member(Y, V) AND avoids_var?(gamma, Y) IMPLIES
+             avoids_var?(gamma1, Y)) AND
+          more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+% DecCmmF: the branch selected by gamma. If gamma(X) = f(u1, u2) and the
+% lateral substitutions align (u1, u2) with the arguments of the left and
+% right sides directly or crosswise, then
+%     left direct,  right direct   ->  direct branch   (Y1 -> u1, Y2 -> u2)
+%     left crossed, right crossed  ->  direct branch   (Y1 -> u2, Y2 -> u1)
+%     left direct,  right crossed  ->  crossed branch  (Y3 -> u1, Y4 -> u2)
+%     left crossed, right direct   ->  crossed branch  (Y3 -> u2, Y4 -> u1)
+% In each case gamma(X) =_C f(Yi, Yj)gamma', which suffices since the goal is
+% more_general_C?. If gamma(X) is a variable, both branches work.
+% The crossed configuration is car(DecCmmF(plc)`1), the direct one is
+% car(cdr(DecCmmF(plc)`1)).
+DecCmmF_select : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    EXISTS (cp : (validConfiguration?), gamma2 : nice_C_sub) :
+      (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+      generalizer_C?(cp)(gamma2) AND
+      more_general_C?(gamma, append(gamma2, cp`substitution), labels(car(plc`1)`unsolved))
+
+% one step of antiunifyC
+antiunifyC_DecCmmF_step : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+    antiunifyC(DecCmmF(plc))`2 = antiunifyC(plc)`2
+
+% the descendants of both successors are descendants of c
+DecCmmF_ancestor : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          cp, nc : (validConfiguration?)) :
+    (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+    ancestor?(cp, nc) IMPLIES ancestor?(car(plc`1), nc)
+
+% the value of a descendant substitution on the decomposed label
+DecCmmF_nc_value : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          cp, nc : (validConfiguration?)) :
+    (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+    cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+    app?(car(car(plc`1)`unsolved)`lhs) AND ancestor?(cp, nc) IMPLIES
+      subs(nc`substitution)(car(car(plc`1)`unsolved)`label) =
+        app(f_sym(car(car(plc`1)`unsolved)`lhs),
+            pair(subs(nc`substitution)(car(cp`unsolved)`label),
+                 subs(nc`substitution)(car(cdr(cp`unsolved))`label)))
+
+% from gamma2 on the labels of a successor to rho, its composition with the
+% substitution of the successor, on the labels of c
+DecCmmF_transfer_aux : LEMMA
+  FORALL (gamma2, rho, sg : C_sub, X, Y1, Y2 : variable, D : finite_set[variable],
+          f : f_symbol) :
+    C_symbol(f) AND
+    subs(rho)(X) = app(f, pair(subs(gamma2)(Y1), subs(gamma2)(Y2))) AND
+    (FORALL (Z : variable) : member(Z, D) AND Z /= X IMPLIES
+       subs(rho)(Z) = subs(gamma2)(Z)) AND
+    subs(sg)(X) = app(f, pair(subs(sg)(Y1), subs(sg)(Y2))) AND
+    more_general_C?(gamma2, sg, add(Y1, add(Y2, D))) IMPLIES
+      more_general_C?(rho, sg, add(X, D))
+
+C_compl_DecCmmF : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+    complete_C_for?(DecCmmF(plc))(car(DecCmmF(plc)`1)) AND
+    complete_C_for?(DecCmmF(plc))(car(cdr(DecCmmF(plc)`1))) IMPLIES
+      complete_C_for?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5b. DecP %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Notation: c = car(plc`1) with first AUT X: (l1, l2) =? (r1, r2),
+% cp = car(DecP(plc)`1) with first AUTs Y1: l1 =? r1 and Y2: l2 =? r2.
+% Same plan as for DecF, with pairs instead of applications.
+
+% shape facts of a configuration to which DecP applies
+DecP_facts : LEMMA
+  FORALL (c : (validConfiguration?)) :
+    match_DecP_conf?(c) IMPLIES
+      cons?(c`unsolved) AND pair?(car(c`unsolved)`lhs) AND pair?(car(c`unsolved)`rhs)
+
+% one step of antiunifyC
+antiunifyC_DecP_step : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1))) :
+    NOT match_DecCmmF_conf?(car(plc`1)) AND NOT match_DecF_conf?(car(plc`1)) IMPLIES
+      antiunifyC(DecP(plc))`2 = antiunifyC(plc)`2
+
+DecP_ancestor : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          nc : (validConfiguration?)) :
+    ancestor?(car(DecP(plc)`1), nc) IMPLIES ancestor?(car(plc`1), nc)
+
+% the fresh labels of DecP and the new AUTs
+DecP_fresh_label : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1))) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1) IN
+      cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+      NOT member(car(cp`unsolved)`label, vars(c)) AND
+      NOT member(car(cdr(cp`unsolved))`label, vars(c)) AND
+      car(cp`unsolved)`label /= car(cdr(cp`unsolved))`label AND
+      car(cp`unsolved)`lhs = term1(car(c`unsolved)`lhs) AND
+      car(cp`unsolved)`rhs = term1(car(c`unsolved)`rhs) AND
+      car(cdr(cp`unsolved))`lhs = term2(car(c`unsolved)`lhs) AND
+      car(cdr(cp`unsolved))`rhs = term2(car(c`unsolved)`rhs) AND
+      cdr(cdr(cp`unsolved)) = cdr(c`unsolved)
+
+% the value of a descendant substitution on the decomposed label
+DecP_nc_value : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          nc : (validConfiguration?)) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      ancestor?(cp, nc) IMPLIES
+        subs(nc`substitution)(X) =
+          pair(subs(nc`substitution)(Y1), subs(nc`substitution)(Y2))
+
+% decomposition of a pair under a lateral substitution
+DecP_head_aut : LEMMA
+  FORALL (tau : C_sub, u, t : Term) :
+    pair?(u) AND eq_C(subs(tau)(u), t) IMPLIES
+      pair?(t) AND eq_C(subs(tau)(term1(u)), term1(t)) AND
+      eq_C(subs(tau)(term2(u)), term2(t))
+
+% pair case: the successor generalizer
+DecP_gen_pair : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND pair?(subs(gamma)(X)) IMPLIES
+        EXISTS (gamma2 : (generalizer_C?(cp))) :
+          subs(gamma2)(Y1) = term1(subs(gamma)(X)) AND
+          subs(gamma2)(Y2) = term2(subs(gamma)(X)) AND
+          (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+             subs(gamma2)(Z) = subs(gamma)(Z))
+
+% the pair case in terms of substitutions only
+DecP_pair_case_aux : LEMMA
+  FORALL (gamma, gamma2, sg : C_sub, X, Y1, Y2 : variable, D : finite_set[variable]) :
+    pair?(subs(gamma)(X)) AND
+    subs(gamma2)(Y1) = term1(subs(gamma)(X)) AND
+    subs(gamma2)(Y2) = term2(subs(gamma)(X)) AND
+    (FORALL (Z : variable) : member(Z, D) IMPLIES subs(gamma2)(Z) = subs(gamma)(Z)) AND
+    subs(sg)(X) = pair(subs(sg)(Y1), subs(sg)(Y2)) AND
+    more_general_C?(gamma2, sg, add(Y1, add(Y2, D))) IMPLIES
+      more_general_C?(gamma, sg, add(X, D))
+
+DecP_pair_case : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      NOT match_DecCmmF_conf?(c) AND NOT match_DecF_conf?(c) AND
+      avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND pair?(subs(gamma)(X)) AND
+      complete_C_for?(DecP(plc))(cp) IMPLIES
+        EXISTS (nc : qs_normal_conf) :
+          member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND
+          more_general_C?(gamma, nc`substitution, labels(c`unsolved))
+
+% instantiating U by (W1, W2) and extending the lateral substitution by
+% W1 -> a1, W2 -> a2, where tau(U) = (a1, a2), does not change the instances
+subs_rho2_extend : LEMMA
+  FORALL (tau : sub, U, W1, W2 : variable, s : first_order_term) :
+    W1 /= U AND W2 /= U AND W1 /= W2 AND
+    NOT member(W1, vars(s)) AND NOT member(W2, vars(s)) AND
+    NOT member(W1, dom(tau)) AND NOT member(W2, dom(tau)) AND
+    NOT member(W1, vars(img(tau))) AND NOT member(W2, vars(img(tau))) AND
+    pair?(subs(tau)(U))
+    IMPLIES
+      subs(cons((W1, term1(subs(tau)(U))), cons((W2, term2(subs(tau)(U))), tau)))
+          (subs(cons((U, pair(variable(W1), variable(W2))), null))(s)) =
+        subs(tau)(s)
+
+% variable case: gamma is more general than a generalizer gamma1 with
+% gamma1(X) = (W1, W2)
+DecP_var_reduce : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1)))) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND var?(subs(gamma)(X)) IMPLIES
+        EXISTS (gamma1 : (generalizer_C?(c))) :
+          avoids_var?(gamma1, Y1) AND avoids_var?(gamma1, Y2) AND
+          pair?(subs(gamma1)(X)) AND
+          more_general_C?(gamma, gamma1, labels(c`unsolved))
+
+C_compl_DecP : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1))) :
+    NOT match_DecCmmF_conf?(car(plc`1)) AND NOT match_DecF_conf?(car(plc`1)) AND
+    complete_C_for?(DecP(plc))(car(DecP(plc)`1)) IMPLIES
+      complete_C_for?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5c. Completeness with lateral substitutions: Synt, Solve %%%%%%
+% For Synt and Solve complete_C_for? is too weak as a hypothesis on the
+% successor. If gamma(X) = U is a variable that also occurs in other values of
+% gamma, the witness delta obtained for the successor may map U to a term
+% different from the value of X in the final configuration nc. For instance,
+% with f commutative, X: y =? y, Z: f(y, b) =? f(y, b), gamma(X) = U and
+% gamma(Z) = f(U, W), the crossed branch Z -> f(L3, L4) with L3: y =? b and
+% L4: b =? y gives delta(U) = L3, while X requires delta(U) = y.
+% The stronger property complete_C_lat? also relates delta to the lateral
+% substitutions tl, tr of gamma: composed with the substitutions built from
+% the solved AUTs of nc, delta coincides modulo C with tl and tr on the
+% variables of the range of gamma. Since the solved AUTs of nc are in solved
+% form and not repeated modulo C, delta(U) is then the value of X in nc
+% (solved_inj_C). Injectivity is needed only for AUTs to which no
+% decomposition applies, where it holds modulo C.
+
+% delta witnesses that gamma is more general than the substitution of nc on
+% V, in agreement with the lateral substitutions tl, tr of gamma
+lat_witness?(V : finite_set[variable], gamma, tl, tr : C_sub, nc : (validConfiguration?),
+             delta : C_sub) : bool =
+  FORALL (Z : variable) : member(Z, V) IMPLIES
+    eq_C(subs(nc`substitution)(Z), subs(delta)(subs(gamma)(Z))) AND
+    (FORALL (W : variable) : member(W, vars(subs(gamma)(Z))) IMPLIES
+       eq_C(subs(build_subs_left(nc`solved))(subs(delta)(W)), subs(tl)(W)) AND
+       eq_C(subs(build_subs_right(nc`solved))(subs(delta)(W)), subs(tr)(W)))
+
+complete_C_lat?(plc : (valid_plc?))(c : (validConfiguration?)) : bool =
+  FORALL (gamma : (generalizer_C?(c)), tl, tr : C_sub) :
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (nc : qs_normal_conf, delta : C_sub) :
+        member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND gen_conf?(c, nc) AND
+        lat_witness?(labels(c`unsolved), gamma, tl, tr, nc, delta)
+
+% the stronger property implies completeness
+complete_C_lat_for : LEMMA
+  FORALL (plc : (valid_plc?), c : (validConfiguration?)) :
+    complete_C_lat?(plc)(c) IMPLIES complete_C_for?(plc)(c)
+
+% the lateral substitutions applied to the values of gamma
+lateral_C_values : LEMMA
+  FORALL (c : (validConfiguration?), gamma : nice_C_sub, tl, tr : C_sub) :
+    lateral_subs_C?(c)(gamma)(tl, tr) IFF
+    (FORALL (aut : AUT) : member(aut, c`unsolved) IMPLIES
+       eq_C(subs(tl)(subs(gamma)(aut`label)), aut`lhs) AND
+       eq_C(subs(tr)(subs(gamma)(aut`label)), aut`rhs))
+
+% two AUTs of a list without repetitions that are repeated are equal
+nonrepeated_unique_C : LEMMA
+  FORALL (S : list[AUT]) : FORALL (aut1, aut2 : AUT) :
+    nonrepeated?(S) AND member(aut1, S) AND member(aut2, S) AND repeated_AUT?(aut1, aut2) IMPLIES
+      aut1 = aut2
+
+% values of the substitutions built from a list of AUTs
+build_subs_label_C : LEMMA
+  FORALL (S : (valid_AUTs?), v : variable) :
+    member(v, labels(S)) IMPLIES
+      EXISTS (aut : AUT) : member(aut, S) AND aut`label = v AND
+        subs(build_subs_left(S))(v) = aut`lhs AND subs(build_subs_right(S))(v) = aut`rhs
+
+build_subs_non_label_C : LEMMA
+  FORALL (S : (valid_AUTs?), v : variable) :
+    NOT member(v, labels(S)) IMPLIES
+      subs(build_subs_left(S))(v) = variable(v) AND subs(build_subs_right(S))(v) = variable(v)
+
+% a term w instantiated modulo C to the sides of an AUT aut to which no
+% decomposition applies is the label of a solved AUT that repeats aut, or aut
+% is syntactic and w is its left-hand side
+solved_value_C : LEMMA
+  FORALL (S : (valid_AUTs?), aut : AUT, w : Term) :
+    NOT match_DecF?(aut) AND NOT match_DecP?(aut) AND
+    eq_C(subs(build_subs_left(S))(w), aut`lhs) AND
+    eq_C(subs(build_subs_right(S))(w), aut`rhs) IMPLIES
+      (w = aut`lhs AND match_Synt?(aut)) OR
+      (EXISTS (saut : AUT) : member(saut, S) AND w = variable(saut`label) AND
+         eq_C(saut`lhs, aut`lhs) AND eq_C(saut`rhs, aut`rhs))
+
+% hence w is unique for a valid list of solved AUTs
+solved_inj_C : LEMMA
+  FORALL (S : (valid_AUTs?), aut : AUT, w1, w2 : Term) :
+    validSolvedAUTs?(S) AND NOT match_DecF?(aut) AND NOT match_DecP?(aut) AND
+    eq_C(subs(build_subs_left(S))(w1), aut`lhs) AND
+    eq_C(subs(build_subs_right(S))(w1), aut`rhs) AND
+    eq_C(subs(build_subs_left(S))(w2), aut`lhs) AND
+    eq_C(subs(build_subs_right(S))(w2), aut`rhs) IMPLIES w1 = w2
+
+% changing the value of a substitution on one variable
+override_C : LEMMA
+  FORALL (d : C_sub, U : variable, r : Term, V : finite_set[variable]) :
+    EXISTS (d2 : C_sub) :
+      subs(d2)(U) = r AND
+      (FORALL (v : variable) : v /= U AND member(v, V) IMPLIES subs(d2)(v) = subs(d)(v))
+
+% the variables of the values of gamma on V form a finite set
+range_vars_C : LEMMA
+  FORALL (gamma : C_sub, V : finite_set[variable]) :
+    EXISTS (R : finite_set[variable]) :
+      FORALL (Z, W : variable) :
+        member(Z, V) AND member(W, vars(subs(gamma)(Z))) IMPLIES member(W, R)
+
+% delta also witnesses the first AUT, if it agrees with tl and tr on the
+% variables of the value of its label
+lat_head : LEMMA
+  FORALL (c : (validConfiguration?), nc : qs_normal_conf, gamma : nice_C_sub,
+          tl, tr, delta : C_sub) :
+    cons?(c`unsolved) AND
+    NOT match_DecF?(car(c`unsolved)) AND NOT match_DecP?(car(c`unsolved)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) AND gen_conf?(c, nc) AND
+    (FORALL (W : variable) :
+       member(W, vars(subs(gamma)(car(c`unsolved)`label))) IMPLIES
+         eq_C(subs(build_subs_left(nc`solved))(subs(delta)(W)), subs(tl)(W)) AND
+         eq_C(subs(build_subs_right(nc`solved))(subs(delta)(W)), subs(tr)(W))) IMPLIES
+      subs(nc`substitution)(car(c`unsolved)`label) =
+        subs(delta)(subs(gamma)(car(c`unsolved)`label))
+
+% a witness for the remaining labels that agrees with tl and tr on the
+% variables of the value of the first label is a witness for all labels
+lat_cons : LEMMA
+  FORALL (c : (validConfiguration?), nc : qs_normal_conf, gamma : nice_C_sub,
+          tl, tr, delta : C_sub) :
+    cons?(c`unsolved) AND
+    NOT match_DecF?(car(c`unsolved)) AND NOT match_DecP?(car(c`unsolved)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) AND gen_conf?(c, nc) AND
+    lat_witness?(labels(cdr(c`unsolved)), gamma, tl, tr, nc, delta) AND
+    (FORALL (W : variable) :
+       member(W, vars(subs(gamma)(car(c`unsolved)`label))) IMPLIES
+         eq_C(subs(build_subs_left(nc`solved))(subs(delta)(W)), subs(tl)(W)) AND
+         eq_C(subs(build_subs_right(nc`solved))(subs(delta)(W)), subs(tr)(W))) IMPLIES
+      lat_witness?(labels(c`unsolved), gamma, tl, tr, nc, delta)
+
+% a witness can be changed on a variable that does not occur in the values
+lat_override : LEMMA
+  FORALL (V : finite_set[variable], nc : (validConfiguration?), gamma, tl, tr, delta : C_sub,
+          U : variable, r : Term) :
+    lat_witness?(V, gamma, tl, tr, nc, delta) AND
+    (FORALL (Z : variable) : member(Z, V) IMPLIES NOT member(U, vars(subs(gamma)(Z)))) IMPLIES
+      EXISTS (d2 : C_sub) : subs(d2)(U) = r AND lat_witness?(V, gamma, tl, tr, nc, d2)
+
+% from the remaining unsolved labels to all the unsolved labels
+lat_step_core : LEMMA
+  FORALL (c : (validConfiguration?), nc : qs_normal_conf, gamma : nice_C_sub,
+          tl, tr, delta : C_sub) :
+    cons?(c`unsolved) AND
+    NOT match_DecF?(car(c`unsolved)) AND NOT match_DecP?(car(c`unsolved)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) AND gen_conf?(c, nc) AND
+    lat_witness?(labels(cdr(c`unsolved)), gamma, tl, tr, nc, delta) IMPLIES
+      EXISTS (d2 : C_sub) : lat_witness?(labels(c`unsolved), gamma, tl, tr, nc, d2)
+
+% the restriction of gamma to the remaining unsolved labels
+lat_restrict : LEMMA
+  FORALL (c, n : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub) :
+    cons?(c`unsolved) AND n`unsolved = cdr(c`unsolved) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (g : (generalizer_C?(n))) :
+        lateral_subs_C?(n)(g)(tl, tr) AND
+        (FORALL (Z : variable) : member(Z, labels(n`unsolved)) IMPLIES
+           subs(g)(Z) = subs(gamma)(Z))
+
+% Synt and Solve uniformly: n is the successor of c
+lat_step : LEMMA
+  FORALL (plc, plcp : (valid_plc?), c, n : (validConfiguration?)) :
+    cons?(c`unsolved) AND n`unsolved = cdr(c`unsolved) AND
+    NOT match_DecF?(car(c`unsolved)) AND NOT match_DecP?(car(c`unsolved)) AND
+    antiunifyC(plcp)`2 = antiunifyC(plc)`2 AND
+    (FORALL (nc : (validConfiguration?)) :
+       ancestor?(n, nc) IMPLIES ancestor?(c, nc) AND (gen_conf?(n, nc) IMPLIES gen_conf?(c, nc))) AND
+    complete_C_lat?(plcp)(n) IMPLIES complete_C_lat?(plc)(c)
+
+C_compl_Synt : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND cons?(car(plc`1)`unsolved) AND
+                               NOT match_DecCmmF_conf?(car(plc`1)) AND
+                               NOT match_DecF_conf?(car(plc`1)) AND
+                               NOT match_DecP_conf?(car(plc`1)) AND
+                               match_Synt_conf?(car(plc`1))) :
+    LET c = car(plc`1), plcp = (cons(Synt(c), cdr(plc`1)), plc`2) IN
+      complete_C_lat?(plcp)(Synt(c)) IMPLIES complete_C_lat?(plc)(c)
+
+% SolR / SolNR modulo C
+C_compl_Solve : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND cons?(car(plc`1)`unsolved) AND
+                               NOT match_DecCmmF_conf?(car(plc`1)) AND
+                               NOT match_DecF_conf?(car(plc`1)) AND
+                               NOT match_DecP_conf?(car(plc`1)) AND
+                               NOT match_Synt_conf?(car(plc`1))) :
+    LET c = car(plc`1), plcp = (cons(Solve(c), cdr(plc`1)), plc`2) IN
+      complete_C_lat?(plcp)(Solve(c)) IMPLIES complete_C_lat?(plc)(c)
+
+% configurations other than the first one are not touched by a step: the
+% property is inherited from the successor pair of lists
+C_compl_rest : LEMMA
+  FORALL (plc, plcp : (valid_plc?), c : (validConfiguration?)) :
+    antiunifyC(plcp)`2 = antiunifyC(plc)`2 AND complete_C_for?(plcp)(c) IMPLIES
+      complete_C_for?(plc)(c)
+
+% the same two steps for the stronger property
+C_compl_lat_normal : LEMMA
+  FORALL (plc : (valid_plc?)) :
+    cons?(plc`1) AND null?(car(plc`1)`unsolved) IMPLIES
+      complete_C_lat?(plc)(car(plc`1))
+
+C_compl_lat_rest : LEMMA
+  FORALL (plc, plcp : (valid_plc?), c : (validConfiguration?)) :
+    antiunifyC(plcp)`2 = antiunifyC(plc)`2 AND complete_C_lat?(plcp)(c) IMPLIES
+      complete_C_lat?(plc)(c)
+
+%%%%%%%%%%%%%% 5d. Transfer of lateral substitutions; DecF %%%%%%%%%%%%%%%%%%%
+% The decomposition steps replace gamma by gamma1 = theta o gamma, where theta
+% is the renaming of the range (lat_ren) or the instantiation of a variable
+% (lat_inst). If the new lateral substitutions satisfy tl1 o theta = tl and
+% tr1 o theta = tr on the variables of the range of gamma, then a witness
+% delta1 for gamma1 gives the witness delta1 o theta for gamma (lat_transfer).
+
+% variables of the value of a variable of t are variables of the instance of t
+vars_subs_var : LEMMA
+  FORALL (t : first_order_term) : FORALL (theta : sub, W, W2 : variable) :
+    member(W, vars(t)) AND member(W2, vars(subs(theta)(W))) IMPLIES
+      member(W2, vars(subs(theta)(t)))
+
+% every witness for gamma1, tl1, tr1 gives a witness for gamma, tl, tr
+lat_above?(V : finite_set[variable])(gamma, tl, tr : C_sub)(gamma1, tl1, tr1 : C_sub) : bool =
+  FORALL (nc : qs_normal_conf, d1 : C_sub) :
+    lat_witness?(V, gamma1, tl1, tr1, nc, d1) IMPLIES
+      EXISTS (d : C_sub) : lat_witness?(V, gamma, tl, tr, nc, d)
+
+lat_transfer : LEMMA
+  FORALL (V : finite_set[variable], gamma, gamma1, theta, tl, tr, tl1, tr1 : C_sub) :
+    (FORALL (Z : variable) : member(Z, V) IMPLIES
+       subs(gamma1)(Z) = subs(theta)(subs(gamma)(Z))) AND
+    (FORALL (Z, W : variable) : member(Z, V) AND member(W, vars(subs(gamma)(Z))) IMPLIES
+       subs(tl1)(subs(theta)(W)) = subs(tl)(W) AND
+       subs(tr1)(subs(theta)(W)) = subs(tr)(W)) IMPLIES
+      lat_above?(V)(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% renaming the range of gamma away from V
+lat_ren : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub,
+          V : finite_set[variable]) :
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), tl1, tr1 : C_sub) :
+        disjoint?(vars(img(gamma1)), V) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% instantiating gamma by U -> t
+lat_inst : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), U : variable, t : Term,
+          tl, tr, tl1, tr1 : C_sub) :
+    lateral_subs_C?(c)(gamma)(tl, tr) AND
+    (FORALL (W : variable) : member(W, vars(t)) IMPLIES NOT member(W, dom(gamma))) AND
+    (FORALL (Z, W : variable) :
+       member(Z, labels(c`unsolved)) AND member(W, vars(subs(gamma)(Z))) IMPLIES
+         subs(tl1)(subs(one_bind(U, t))(W)) = subs(tl)(W) AND
+         subs(tr1)(subs(one_bind(U, t))(W)) = subs(tr)(W)) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c))) :
+        (FORALL (Z : variable) : member(Z, labels(c`unsolved)) IMPLIES
+           subs(gamma1)(Z) = subs(one_bind(U, t))(subs(gamma)(Z))) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% DecF, variable case: gamma(X) = U is instantiated by f(W), W fresh
+lat_DecF_var : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub, Y : variable) :
+    cons?(c`unsolved) AND app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+    NOT C_symbol(f_sym(car(c`unsolved)`lhs)) AND
+    f_sym(car(c`unsolved)`rhs) = f_sym(car(c`unsolved)`lhs) AND
+    avoids_var?(gamma, Y) AND var?(subs(gamma)(car(c`unsolved)`label)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), tl1, tr1 : C_sub) :
+        avoids_var?(gamma1, Y) AND app?(subs(gamma1)(car(c`unsolved)`label)) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% DecF, application case: the successor generalizer has the same lateral
+% substitutions
+lat_DecF_gen : LEMMA
+  FORALL (c, cp : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub) :
+    cons?(c`unsolved) AND cons?(cp`unsolved) AND
+    app?(car(c`unsolved)`lhs) AND app?(car(c`unsolved)`rhs) AND
+    NOT member(car(cp`unsolved)`label, vars(c)) AND
+    car(cp`unsolved)`lhs = arg(car(c`unsolved)`lhs) AND
+    car(cp`unsolved)`rhs = arg(car(c`unsolved)`rhs) AND
+    cdr(cp`unsolved) = cdr(c`unsolved) AND
+    app?(subs(gamma)(car(c`unsolved)`label)) AND
+    NOT C_symbol(f_sym(subs(gamma)(car(c`unsolved)`label))) AND
+    avoids_var?(gamma, car(cp`unsolved)`label) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma2 : (generalizer_C?(cp))) :
+        subs(gamma2)(car(cp`unsolved)`label) = arg(subs(gamma)(car(c`unsolved)`label)) AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z)) AND
+        lateral_subs_C?(cp)(gamma2)(tl, tr)
+
+% DecF, application case: the witness is the same
+lat_DecF_app_aux : LEMMA
+  FORALL (gamma, gamma2, tl, tr, delta : C_sub, nc : (validConfiguration?),
+          X, Y : variable, D : finite_set[variable], f : f_symbol) :
+    app?(subs(gamma)(X)) AND f_sym(subs(gamma)(X)) = f AND
+    subs(gamma2)(Y) = arg(subs(gamma)(X)) AND
+    (FORALL (Z : variable) : member(Z, D) IMPLIES subs(gamma2)(Z) = subs(gamma)(Z)) AND
+    subs(nc`substitution)(X) = app(f, subs(nc`substitution)(Y)) AND
+    lat_witness?(add(Y, D), gamma2, tl, tr, nc, delta) IMPLIES
+      lat_witness?(add(X, D), gamma, tl, tr, nc, delta)
+
+lat_DecF_app : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), tl, tr : C_sub) :
+    LET c = car(plc`1), cp = car(DecF(plc)`1),
+        X = car(c`unsolved)`label, Y = car(cp`unsolved)`label IN
+      avoids_var?(gamma, Y) AND app?(subs(gamma)(X)) AND
+      lateral_subs_C?(c)(gamma)(tl, tr) AND
+      complete_C_lat?(DecF(plc))(cp) IMPLIES
+        EXISTS (nc : qs_normal_conf, delta : C_sub) :
+          member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND gen_conf?(c, nc) AND
+          lat_witness?(labels(c`unsolved), gamma, tl, tr, nc, delta)
+
+C_compl_lat_DecF : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecF_nonC_conf?(car(plc`1))) :
+    complete_C_lat?(DecF(plc))(car(DecF(plc)`1)) IMPLIES
+      complete_C_lat?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5e. Two fresh labels with lateral substitutions; DecP %%%%%%%%%
+% The first three formulas do not depend on DecP: they are also meant for
+% DecCmmF.
+
+% variable case (cf. var_reduce2): gamma(X) = U is instantiated by F(W1, W2)
+lat_var2 : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub,
+          F : (C_shape2?), V : finite_set[variable]) :
+    cons?(c`unsolved) AND var?(subs(gamma)(car(c`unsolved)`label)) AND
+    (FORALL (s : Term) :
+       eq_C(s, car(c`unsolved)`lhs) OR eq_C(s, car(c`unsolved)`rhs) IMPLIES
+         EXISTS (a1, a2 : Term) : s = F(a1, a2)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), W1, W2 : variable, tl1, tr1 : C_sub) :
+        subs(gamma1)(car(c`unsolved)`label) = F(variable(W1), variable(W2)) AND
+        (FORALL (Y : variable) : member(Y, V) AND avoids_var?(gamma, Y) IMPLIES
+           avoids_var?(gamma1, Y)) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% the successor generalizer of gen2_aux has the same lateral substitutions
+lat_gen2 : LEMMA
+  FORALL (c, cp : (validConfiguration?), gamma : nice_C_sub, tl, tr : C_sub, A1, A2 : Term) :
+    cons?(c`unsolved) AND cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+    labels(c`unsolved) = dom(gamma) AND
+    (FORALL (aut : AUT) : member(aut, cdr(c`unsolved)) IMPLIES
+       eq_C(subs(tl)(subs(gamma)(aut`label)), aut`lhs) AND
+       eq_C(subs(tr)(subs(gamma)(aut`label)), aut`rhs)) AND
+    NOT member(car(cp`unsolved)`label, vars(c)) AND
+    NOT member(car(cdr(cp`unsolved))`label, vars(c)) AND
+    car(cp`unsolved)`label /= car(cdr(cp`unsolved))`label AND
+    cdr(cdr(cp`unsolved)) = cdr(c`unsolved) AND
+    avoids_var?(gamma, car(cp`unsolved)`label) AND
+    avoids_var?(gamma, car(cdr(cp`unsolved))`label) AND
+    subset?(vars(A1), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    subset?(vars(A2), vars(subs(gamma)(car(c`unsolved)`label))) AND
+    eq_C(subs(tl)(A1), car(cp`unsolved)`lhs) AND
+    eq_C(subs(tr)(A1), car(cp`unsolved)`rhs) AND
+    eq_C(subs(tl)(A2), car(cdr(cp`unsolved))`lhs) AND
+    eq_C(subs(tr)(A2), car(cdr(cp`unsolved))`rhs) IMPLIES
+      EXISTS (gamma2 : (generalizer_C?(cp))) :
+        subs(gamma2)(car(cp`unsolved)`label) = A1 AND
+        subs(gamma2)(car(cdr(cp`unsolved))`label) = A2 AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z)) AND
+        lateral_subs_C?(cp)(gamma2)(tl, tr)
+
+% a witness for the successor, with labels Y1, Y2, is a witness for gamma
+lat_dec2 : LEMMA
+  FORALL (gamma, gamma2, tl, tr, delta : C_sub, nc : (validConfiguration?),
+          X, Y1, Y2 : variable, D : finite_set[variable]) :
+    (FORALL (W : variable) : member(W, vars(subs(gamma)(X))) IMPLIES
+       member(W, vars(subs(gamma2)(Y1))) OR member(W, vars(subs(gamma2)(Y2)))) AND
+    (eq_C(subs(nc`substitution)(Y1), subs(delta)(subs(gamma2)(Y1))) AND
+     eq_C(subs(nc`substitution)(Y2), subs(delta)(subs(gamma2)(Y2))) IMPLIES
+       eq_C(subs(nc`substitution)(X), subs(delta)(subs(gamma)(X)))) AND
+    (FORALL (Z : variable) : member(Z, D) IMPLIES subs(gamma2)(Z) = subs(gamma)(Z)) AND
+    lat_witness?(add(Y1, add(Y2, D)), gamma2, tl, tr, nc, delta) IMPLIES
+      lat_witness?(add(X, D), gamma, tl, tr, nc, delta)
+
+% DecP, variable case
+lat_DecP_var : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub,
+          Y1, Y2 : variable) :
+    cons?(c`unsolved) AND pair?(car(c`unsolved)`lhs) AND pair?(car(c`unsolved)`rhs) AND
+    avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND
+    var?(subs(gamma)(car(c`unsolved)`label)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), tl1, tr1 : C_sub) :
+        avoids_var?(gamma1, Y1) AND avoids_var?(gamma1, Y2) AND
+        pair?(subs(gamma1)(car(c`unsolved)`label)) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% DecP, pair case: the successor generalizer
+lat_DecP_gen : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), tl, tr : C_sub) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND pair?(subs(gamma)(X)) AND
+      lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+        EXISTS (gamma2 : (generalizer_C?(cp))) :
+          subs(gamma2)(Y1) = term1(subs(gamma)(X)) AND
+          subs(gamma2)(Y2) = term2(subs(gamma)(X)) AND
+          (FORALL (Z : variable) : member(Z, labels(cdr(c`unsolved))) IMPLIES
+             subs(gamma2)(Z) = subs(gamma)(Z)) AND
+          lateral_subs_C?(cp)(gamma2)(tl, tr)
+
+% DecP, pair case
+lat_DecP_pair : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), tl, tr : C_sub) :
+    LET c = car(plc`1), cp = car(DecP(plc)`1),
+        X = car(c`unsolved)`label, Y1 = car(cp`unsolved)`label,
+        Y2 = car(cdr(cp`unsolved))`label IN
+      NOT match_DecCmmF_conf?(c) AND NOT match_DecF_conf?(c) AND
+      avoids_var?(gamma, Y1) AND avoids_var?(gamma, Y2) AND pair?(subs(gamma)(X)) AND
+      lateral_subs_C?(c)(gamma)(tl, tr) AND
+      complete_C_lat?(DecP(plc))(cp) IMPLIES
+        EXISTS (nc : qs_normal_conf, delta : C_sub) :
+          member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND gen_conf?(c, nc) AND
+          lat_witness?(labels(c`unsolved), gamma, tl, tr, nc, delta)
+
+C_compl_lat_DecP : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecP_conf?(car(plc`1))) :
+    NOT match_DecCmmF_conf?(car(plc`1)) AND NOT match_DecF_conf?(car(plc`1)) AND
+    complete_C_lat?(DecP(plc))(car(DecP(plc)`1)) IMPLIES
+      complete_C_lat?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%% 5f. DecCmmF with lateral substitutions %%%%%%%%%%%%%%%%%%%%%%%%
+% Notation as in Section 5a''. The lateral substitutions tl, tr of gamma are
+% now given, and they select the branch (see DecCmmF_select): direct if tl and
+% tr align the arguments of gamma(X) in the same way, crossed otherwise.
+
+% the labels of both successors
+DecCmmF_labels(plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+  finite_set[variable] =
+  union(labels(car(DecCmmF(plc)`1)`unsolved), labels(car(cdr(DecCmmF(plc)`1))`unsolved))
+
+% C-equality of commutative applications from the arguments, in any order
+eq_C_app_C_intro : LEMMA
+  FORALL (f : f_symbol, s, t, s1, s2, t1, t2 : Term) :
+    C_symbol(f) AND s = app(f, pair(s1, s2)) AND t = app(f, pair(t1, t2)) AND
+    ((eq_C(s1, t1) AND eq_C(s2, t2)) OR (eq_C(s1, t2) AND eq_C(s2, t1))) IMPLIES
+      eq_C(s, t)
+
+% variable case
+lat_DecCmmF_var : LEMMA
+  FORALL (c : (validConfiguration?), gamma : (generalizer_C?(c)), tl, tr : C_sub,
+          V : finite_set[variable]) :
+    match_DecCmmF_conf?(c) AND cons?(c`unsolved) AND
+    var?(subs(gamma)(car(c`unsolved)`label)) AND
+    lateral_subs_C?(c)(gamma)(tl, tr) IMPLIES
+      EXISTS (gamma1 : (generalizer_C?(c)), tl1, tr1 : C_sub) :
+        app?(subs(gamma1)(car(c`unsolved)`label)) AND
+        (FORALL (Y : variable) : member(Y, V) AND avoids_var?(gamma, Y) IMPLIES
+           avoids_var?(gamma1, Y)) AND
+        lateral_subs_C?(c)(gamma1)(tl1, tr1) AND
+        lat_above?(labels(c`unsolved))(gamma, tl, tr)(gamma1, tl1, tr1)
+
+% application case: the selected successor cp and its generalizer, with the
+% same lateral substitutions
+lat_DecCmmF_gen : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), tl, tr : C_sub,
+          f : f_symbol, u1, u2 : Term) :
+    C_symbol(f) AND
+    subs(gamma)(car(car(plc`1)`unsolved)`label) = app(f, pair(u1, u2)) AND
+    (FORALL (Y : variable) : member(Y, DecCmmF_labels(plc)) IMPLIES avoids_var?(gamma, Y)) AND
+    lateral_subs_C?(car(plc`1))(gamma)(tl, tr) IMPLIES
+      EXISTS (cp : (validConfiguration?), gamma2 : nice_C_sub) :
+        (cp = car(DecCmmF(plc)`1) OR cp = car(cdr(DecCmmF(plc)`1))) AND
+        cons?(cp`unsolved) AND cons?(cdr(cp`unsolved)) AND
+        cdr(cdr(cp`unsolved)) = cdr(car(plc`1)`unsolved) AND
+        generalizer_C?(cp)(gamma2) AND
+        ((subs(gamma2)(car(cp`unsolved)`label) = u1 AND
+          subs(gamma2)(car(cdr(cp`unsolved))`label) = u2) OR
+         (subs(gamma2)(car(cp`unsolved)`label) = u2 AND
+          subs(gamma2)(car(cdr(cp`unsolved))`label) = u1)) AND
+        (FORALL (Z : variable) : member(Z, labels(cdr(car(plc`1)`unsolved))) IMPLIES
+           subs(gamma2)(Z) = subs(gamma)(Z)) AND
+        lateral_subs_C?(cp)(gamma2)(tl, tr)
+
+% application case
+lat_DecCmmF_app : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1)),
+          gamma : (generalizer_C?(car(plc`1))), tl, tr : C_sub) :
+    app?(subs(gamma)(car(car(plc`1)`unsolved)`label)) AND
+    (FORALL (Y : variable) : member(Y, DecCmmF_labels(plc)) IMPLIES avoids_var?(gamma, Y)) AND
+    lateral_subs_C?(car(plc`1))(gamma)(tl, tr) AND
+    complete_C_lat?(DecCmmF(plc))(car(DecCmmF(plc)`1)) AND
+    complete_C_lat?(DecCmmF(plc))(car(cdr(DecCmmF(plc)`1))) IMPLIES
+      EXISTS (nc : qs_normal_conf, delta : C_sub) :
+        member(nc, antiunifyC(plc)`2) AND ancestor?(car(plc`1), nc) AND
+        gen_conf?(car(plc`1), nc) AND
+        lat_witness?(labels(car(plc`1)`unsolved), gamma, tl, tr, nc, delta)
+
+C_compl_lat_DecCmmF : LEMMA
+  FORALL (plc : (valid_plc?) | cons?(plc`1) AND match_DecCmmF_conf?(car(plc`1))) :
+    complete_C_lat?(DecCmmF(plc))(car(DecCmmF(plc)`1)) AND
+    complete_C_lat?(DecCmmF(plc))(car(cdr(DecCmmF(plc)`1))) IMPLIES
+      complete_C_lat?(plc)(car(plc`1))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%% 6. Completeness modulo C %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% The stronger property holds for every configuration to be processed: by
+% measure induction on size(plc) w.r.t. <<, the measure of antiunifyC, with
+% one step lemma per inference rule for the first configuration and
+% C_compl_lat_rest for the other ones.
+C_antiunif_lat_complete : LEMMA
+  FORALL (plc : (valid_plc?)) : FORALL (c : (validConfiguration?)) :
+    member(c, plc`1) IMPLIES complete_C_lat?(plc)(c)
+
+% main theorem, by complete_C_lat_for
+C_antiunif_is_complete : LEMMA
+  FORALL (plc : (valid_plc?), c : (validConfiguration?), gamma : (generalizer_C?(c))) :
+    member(c, plc`1) IMPLIES
+      EXISTS (nc : qs_normal_conf) :
+        member(nc, antiunifyC(plc)`2) AND ancestor?(c, nc) AND
+        more_general_C?(gamma, nc`substitution, labels(c`unsolved))
+
+END antiunif_C_completeness

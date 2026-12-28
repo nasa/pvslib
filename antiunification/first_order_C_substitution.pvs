@@ -1,0 +1,194 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%  Substitutions acting on C-terms (Antiunify th) %%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Mariano Miguel Moscato      AMA/NASA LaRC Formal Methods
+% Maria Julia Dias Lima       Universidade de Brasilia
+% Marcos Mercandeli Rodrigues Universidade de Brasilia
+% Temur Kutsia                RISC/Johannes Kepler Universitaet Linz
+% Thaynara Arielly de Lima    Universidade Federal de Goias
+% Mauricio Ayala-Rincon       Universidade Federal de Goias,
+%                             Universidade de Brasilia
+%
+%    Last modified 5th November, 2026
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%
+% Elementary properties of the action of substitutions (theory
+% first_order_substitution) on C-terms:
+%   - application and preservation: C-substitutions map C-terms to C-terms
+%     and commute with the term constructors, C_swap and composition;
+%   - properties of first_order_substitution inherited by C-terms;
+%   - stability of C-equivalence under C-substitutions;
+%   - equality and instantiation order of C-substitutions modulo C.
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+first_order_C_substitution[(IMPORTING first_order_substitution)
+                           C_symbol: PRED[f_symbol]]: THEORY
+BEGIN
+
+IMPORTING first_order_C_equality[C_symbol]
+
+a: VAR constant
+X: VAR variable
+f: VAR f_symbol
+s, t, r: VAR C_term
+sigma, delta, gamma: VAR C_sub
+rho: VAR renaming
+set_vars: VAR finite_set[variable]
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%  Application and preservation  %%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% the action of a C-substitution on a C-term (or a variable) is a C-term
+subs_C_closed: LEMMA C_term?(subs(sigma)(t))
+
+subs_C_var: LEMMA C_term?(subs(sigma)(X))
+
+subs_C_renaming: LEMMA C_term?(subs(rho)(t))
+
+% subterms of instances of C-terms are C-terms
+subs_C_subterms: LEMMA
+    member(r, subterms(subs(sigma)(t))) IMPLIES C_term?(r)
+
+% action on the constructors
+subs_C_const: LEMMA subs(sigma)(const(a)) = const(a)
+
+subs_C_unit: LEMMA subs(sigma)(unit) = unit
+
+subs_C_pair: LEMMA
+    subs(sigma)(pair(s, t)) = pair(subs(sigma)(s), subs(sigma)(t))
+
+subs_C_app: LEMMA
+    C_term?(app(f, t)) IMPLIES subs(sigma)(app(f, t)) = app(f, subs(sigma)(t))
+
+subs_C_app_C: LEMMA
+    C_symbol(f) IMPLIES
+      subs(sigma)(app(f, pair(s, t))) = app(f, pair(subs(sigma)(s), subs(sigma)(t)))
+
+% substitution preserves the head symbol of an application
+subs_C_app_head: LEMMA
+    app?(t) IMPLIES app?(subs(sigma)(t)) AND f_sym(subs(sigma)(t)) = f_sym(t)
+
+% substitution commutes with swapping the arguments of a commutative symbol
+subs_C_swap: LEMMA
+    FORALL (t: C_term | app?(t) AND C_symbol(f_sym(t))):
+      subs(sigma)(C_swap(t)) = C_swap(subs(sigma)(t))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%  Properties inherited from first_order_substitution  %%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% composition of C-substitutions
+subs_C_compose: LEMMA
+    subs(append(sigma, delta))(t) = subs(sigma)(subs(delta)(t))
+
+% substitutions that do not touch the variables of a C-term
+subs_C_no_effect: LEMMA
+    disjoint?(dom(sigma), vars(t)) IMPLIES subs(sigma)(t) = t
+
+% variables of an instance
+subs_C_vars: LEMMA
+    subset?(vars(subs(sigma)(t)), union(vars(img(sigma)), vars(t)))
+
+subs_C_vars_dom: LEMMA
+    subset?(vars(t), dom(sigma)) IMPLIES subset?(vars(subs(sigma)(t)), vars(img(sigma)))
+
+% idempotence
+subs_C_idempotent: LEMMA
+    idempotent?(sigma) IMPLIES subs(sigma)(subs(sigma)(t)) = subs(sigma)(t)
+
+subs_C_nice_idempotent: LEMMA
+    nice?(sigma) IMPLIES subs(sigma)(subs(sigma)(t)) = subs(sigma)(t)
+
+% extensionally equal substitutions act equally
+subs_C_equal: LEMMA
+    equal?(sigma, delta) IMPLIES subs(sigma)(t) = subs(delta)(t)
+
+subs_C_equal_restricted: LEMMA
+    equal?(sigma, delta, set_vars) AND subset?(vars(t), set_vars) IMPLIES
+       subs(sigma)(t) = subs(delta)(t)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%  Stability of C-equivalence  %%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% instances of C-equivalent C-terms are C-equivalent
+eq_C_subs: LEMMA
+    eq_C(s, t) IMPLIES eq_C(subs(sigma)(s), subs(sigma)(t))
+
+eq_C_subs_renaming: COROLLARY
+    eq_C(s, t) IMPLIES eq_C(subs(rho)(s), subs(rho)(t))
+
+% an instance is C-equivalent to the instance of its swapped version
+eq_C_subs_swap: LEMMA
+    FORALL (t: C_term | app?(t) AND C_symbol(f_sym(t))):
+      eq_C(subs(sigma)(t), subs(sigma)(C_swap(t)))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%  C-substitutions modulo C  %%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+eq_C_sub?(sigma, delta): bool =
+    FORALL X: eq_C(subs(sigma)(X), subs(delta)(X))
+
+eq_C_sub?(sigma, delta, set_vars): bool =
+    FORALL X: member(X, set_vars) IMPLIES eq_C(subs(sigma)(X), subs(delta)(X))
+
+more_general_C?(delta, sigma): bool =
+    EXISTS gamma: eq_C_sub?(sigma, append(gamma, delta))
+
+more_general_C?(delta, sigma, set_vars): bool =
+    EXISTS gamma: eq_C_sub?(sigma, append(gamma, delta), set_vars)
+
+eq_C_sub_reflexive: LEMMA eq_C_sub?(sigma, sigma)
+
+% eq_C_sub? as an equivalence relation on C-substitutions (TRS library)
+IMPORTING orders@relations_closure[C_sub]
+
+eq_C_sub_is_reflexive:   LEMMA reflexive?(eq_C_sub?)
+
+eq_C_sub_is_symmetric:   LEMMA symmetric?(eq_C_sub?)
+
+eq_C_sub_is_transitive:  LEMMA transitive?(eq_C_sub?)
+
+eq_C_sub_is_equivalence: LEMMA equivalence?(eq_C_sub?)
+
+equal_implies_eq_C_sub: LEMMA
+    equal?(sigma, delta) IMPLIES eq_C_sub?(sigma, delta)
+
+eq_C_sub_restrict: LEMMA
+    eq_C_sub?(sigma, delta) IMPLIES eq_C_sub?(sigma, delta, set_vars)
+
+% substitutions equal modulo C on the variables of t give C-equivalent instances of t
+eq_C_sub_subs_restricted: LEMMA
+    eq_C_sub?(sigma, delta, set_vars) AND subset?(vars(t), set_vars) IMPLIES
+       eq_C(subs(sigma)(t), subs(delta)(t))
+
+% C-equivalent terms under substitutions equal modulo C on the variables of the
+% right-hand term give C-equivalent instances
+eq_C_and_eq_C_sub_subs_restricted: LEMMA
+    eq_C(s, t) AND eq_C_sub?(gamma, sigma, set_vars) AND subset?(vars(t), set_vars)
+       IMPLIES eq_C(subs(gamma)(s), subs(sigma)(t))
+
+% C-equivalent terms under C-equivalent substitutions give C-equivalent instances
+eq_C_and_eq_C_sub_subs: COROLLARY
+    eq_C(s, t) AND eq_C_sub?(gamma, sigma) IMPLIES
+       eq_C(subs(gamma)(s), subs(sigma)(t))
+
+% substitutions equal modulo C give C-equivalent instances
+eq_C_sub_subs: COROLLARY
+    eq_C_sub?(sigma, delta) IMPLIES eq_C(subs(sigma)(t), subs(delta)(t))
+
+% left composition preserves equality modulo C
+eq_C_sub_append_left: LEMMA
+    eq_C_sub?(sigma, delta) IMPLIES eq_C_sub?(append(gamma, sigma), append(gamma, delta))
+
+more_general_C_reflexive: LEMMA more_general_C?(sigma, sigma)
+
+more_general_implies_more_general_C: LEMMA
+    (EXISTS gamma: equal?(sigma, append(gamma, delta))) IMPLIES
+       more_general_C?(delta, sigma)
+
+END first_order_C_substitution

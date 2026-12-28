@@ -18,7 +18,7 @@ the final stable release for [PVS 7.1](http://pvs.csl.sri.com/).
 
 # Libraries
 
-Currently, NASALib consists of 63 top-level libraries, containing about 41K proven formulas in total.
+Currently, NASALib consists of 64 top-level libraries, containing about 47K proven formulas in total.
 
 | Library  | Description | 
 | --- | --- | 
@@ -26,6 +26,7 @@ Currently, NASALib consists of 63 top-level libraries, containing about 41K prov
 | [affine_arith](./affine_arith/README.md) | Formalization of affine arithmetic and strategy for evaluating polynomial functions with variables on interval domains |
 | [algebra](./algebra/README.md) | Groups, monoids, rings, etc |
 | [analysis](./analysis/README.md) | Real analysis, limits, continuity, derivatives, integrals |
+| [antiunification](./antiunification/README.md) | Syntactic and commutative anti-unification algorithms, proved sound and complete |
 | [ASP](./ASP/README.md) | Denotational semantics of Answer Set Programming |
 | [aviation](./aviation/README.md) | Support definitions and properties for aviation-related formalizations |
 | [Bernstein](./Bernstein/README.md) | Formalization of multivariate Bernstein polynomials |
@@ -214,9 +215,11 @@ NASALib has grown over the years thanks to the contribution of several people, a
 * Andreia Avelar Borges, University of Brasilia, Brazil
 * Anthony Narkawicz, formerly at NASA, USA
 * Ariane Alves Almeida, University of Brasilia, Brazil
+* Arthur Trindade, Federal University of Goiás, Brazil
 * [Bruno Dutertre](http://www.csl.sri.com/users/bruno), SRI, USA
 * Ben Di Vito, NASA (retired), USA
 * Ben Hocking, Dependable Computing, USA
+* Brian Matheus Rodrigues Ribeiro, Federal University of Goiás, Brazil
 * [César Muñoz](http://shemesh.larc.nasa.gov/people/cam), NASA, USA
 * Clément Blaudeau, EPFL, Switzerland and Ecole Polytechnique, France 
 * Concepción Vidal, University of La Coruña, Spain
@@ -243,10 +246,14 @@ NASALib has grown over the years thanks to the contribution of several people, a
 * Kristin Rozier, formerly at NASA, USA
 * [Laura Titolo](https://lauratitolo.github.io/), AMA Inc. & NASA, USA
 * Lee Pike, formerly at NASA, USA
+* Magno Martins da Silva, Federal University of Goiás, Brazil
 * Marco A. Feliú, AMA Inc., USA
+* Marcos Mercandeli Rodrigues, University of Brasilia, Brazil
+* Maria Júlia Dias Lima, University of Brasilia, Brazil
 * Mariano Moscato, AMA Inc., USA
 * [Mauricio Ayala-Rincón](http://www.mat.unb.br/~ayala), University of Brasilia, Brazil
 * [Natarajan Shankar](http://www.csl.sri.com/users/shankar), SRI, USA
+* Nikson Bernardes Fernandes Ferreira, University of Brasilia, Brazil
 * Pablo Ascariz, formerly at University of La Coruña, Spain
 * Paolo Masci, AMA Inc. & NASA, USA
 * [Paul Miner](http://shemesh.larc.nasa.gov/people/psm), NASA, USA
@@ -255,6 +262,7 @@ NASALib has grown over the years thanks to the contribution of several people, a
 * Ricky Butler, NASA (retired), USA
 * [Silvie Boldo](https://www.lri.fr/~sboldo), INRIA, France
 * [Sam Owre](http://www.csl.sri.com/users/owre), SRI, USA
+* [Temur Kutsia](https://www3.risc.jku.at/people/tkutsia/), RISC, Johannes Kepler University Linz, Austria
 * [Thaynara Arielly de Lima](https://thaynaradelima.github.io), Federal University of Goiás, Brazil
 * Thiago Mendonça Ferreira Ramos, University of Brasilia, Brazil
 * Thomas Norris

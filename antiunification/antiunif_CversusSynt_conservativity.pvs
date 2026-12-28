@@ -1,0 +1,483 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%  Conservativity of anti-unification modulo C over C-free terms  %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Mariano Miguel Moscato      AMA/NASA LaRC Formal Methods
+% Maria Julia Dias Lima       Universidade de Brasilia
+% Marcos Mercandeli Rodrigues Universidade de Brasilia
+% Temur Kutsia                RISC/Johannes Kepler Universitaet Linz
+% Thaynara Arielly de Lima    Universidade Federal de Goias
+% Mauricio Ayala-Rincon       Universidade Federal de Goias,
+%                             Universidade de Brasilia
+%    Last modified 18th December, 2026: 
+%    (imports antiunif_synt_completeness, antiunif_C_completeness)
+%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Extensional equivalence between antiunifyC (antiunif_C) and the
+% syntactic algorithm antiunify (antiunif): when no commutative symbol
+% occurs in the AUTs of the input, antiunifyC does not branch, its
+% repetition test modulo C coincides with syntactic repetition, and it
+% chooses exactly the same fresh labels as antiunify. Hence, on the
+% initial pair of lists built from a single configuration c, antiunifyC
+% returns exactly one final configuration: antiunify(c).
+%
+% NOTE: antiunif.pvs must be in this context (the directory of
+% antiunif_C.pvs), so that both algorithms share the same theories
+% first_order_terms_properties and first_order_substitution, and hence the same
+% type of first-order terms.
+%
+% Convention: unproved formulas are stated as CONJECTUREs; each one is
+% renamed LEMMA (or THEOREM/COROLLARY) only after its proof is complete.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+antiunif_CversusSynt_conservativity[(IMPORTING first_order_substitution)
+                     C_symbol: PRED[f_symbol]]: THEORY
+BEGIN
+
+% The completeness theories import antiunif and antiunif_C[C_symbol]
+  IMPORTING antiunif_synt_completeness, antiunif_C_completeness[C_symbol]
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Absence of commutative symbols
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% No commutative symbol occurs in t
+  C_free?(t: first_order_term): RECURSIVE bool =
+    CASES t OF
+      const(a): TRUE,
+      variable(X): TRUE,
+      unit: TRUE,
+      pair(t1, t2): C_free?(t1) AND C_free?(t2),
+      app(f, u): NOT C_symbol(f) AND C_free?(u)
+    ENDCASES
+  MEASURE t BY <<
+
+% C-free terms are C-terms
+  C_free_C_term: LEMMA
+    FORALL (t: first_order_term): C_free?(t) IMPLIES C_term?(t)
+
+% On C-free terms, equality modulo C is syntactic equality
+  eq_C_C_free: LEMMA
+    FORALL (s, t: C_term): C_free?(s) IMPLIES eq_C(s, t) = (s = t)
+
+% Lifting to AUTs, lists of AUTs and configurations. The substitution of
+% a configuration is not constrained: neither algorithm inspects it.
+  C_free_AUT?(aut: antiunif.AUT): bool = C_free?(aut`lhs) AND C_free?(aut`rhs)
+
+  C_free_AUTs?(laut: antiunif.List_AUT): bool =
+    FORALL (aut: antiunif.AUT): member(aut, laut) IMPLIES C_free_AUT?(aut)
+
+  C_free_conf?(c: antiunif.Configuration): bool =
+    C_free_AUTs?(c`unsolved) AND C_free_AUTs?(c`solved)
+
+% A list of configurations contains no commutative symbol
+  C_free_confs?(l: list[(antiunif_C[C_symbol].validConfiguration?)]): bool =
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      member(c, l) IMPLIES C_free_conf?(c)
+
+  C_free_confs_cons: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?),
+            l: list[(antiunif_C[C_symbol].validConfiguration?)]):
+      C_free_confs?(cons(c, l)) = (C_free_conf?(c) AND C_free_confs?(l))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Valid configurations modulo C are valid syntactic configurations
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Non-repetition modulo C implies syntactic non-repetition, since eq_C
+% is reflexive; the other conditions have the same definitions.
+
+% Functions on lists of AUTs modulo C agree with their syntactic versions
+  append_AUTs_C_syntactic: LEMMA
+    FORALL (laut1, laut2: list[antiunif_C[C_symbol].AUT]):
+      append[antiunif_C[C_symbol].AUT](laut1, laut2) = append[antiunif.AUT](laut1, laut2)
+
+% Every AUT of a list of AUTs modulo C has C-terms as sides
+  every_C_AUTs: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      every(LAMBDA (aut: antiunif.AUT): C_term?(aut`lhs) AND C_term?(aut`rhs))(laut)
+
+% The sides of the AUTs of a C-free list of AUTs are C-terms
+  C_free_AUTs_every_C_term: LEMMA
+    FORALL (laut: antiunif.List_AUT):
+      C_free_AUTs?(laut) IMPLIES
+        every(LAMBDA (aut: antiunif.AUT): C_term?(aut`lhs) AND C_term?(aut`rhs))(laut)
+
+  length_AUTs_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      length[antiunif_C[C_symbol].AUT](laut) = length[antiunif.AUT](laut)
+
+  vars_AUTs_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif_C[C_symbol].vars(laut) = antiunif.vars(laut)
+
+  labels_AUTs_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif_C[C_symbol].labels(laut) = antiunif.labels(laut)
+
+  allSolvedAUTs_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif_C[C_symbol].allSolvedAUTs?(laut) = antiunif.allSolvedAUTs?(laut)
+
+% Syntactic repetition implies repetition modulo C (eq_C is reflexive)
+  AUT_repeated_in_syn_C: LEMMA
+    FORALL (aut: antiunif_C[C_symbol].AUT, laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif.AUT_repeated_in?(aut, laut) IMPLIES
+        antiunif_C[C_symbol].AUT_repeated_in?(aut, laut)
+
+  nonrepeated_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif_C[C_symbol].nonrepeated?(laut) IMPLIES antiunif.nonrepeated?(laut)
+
+  validConfiguration_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif.validConfiguration?(c)
+
+% A configuration modulo C matches a rule exactly when it matches the same
+% syntactic rule (the AUT classifiers have the same definitions in both
+% theories). Stated as equalities so that they can be used for rewriting.
+  match_DecF_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif_C[C_symbol].match_DecF_conf?(c) = antiunif.match_DecF_conf?(c)
+
+  match_DecP_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif_C[C_symbol].match_DecP_conf?(c) = antiunif.match_DecP_conf?(c)
+
+  match_Synt_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif_C[C_symbol].match_Synt_conf?(c) = antiunif.match_Synt_conf?(c)
+
+  match_Sol_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif_C[C_symbol].match_Sol_conf?(c) = antiunif.match_Sol_conf?(c)
+
+% Set of variables of a configuration: the same in both theories
+  vars_conf_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      antiunif_C[C_symbol].vars(c) = antiunif.vars(c)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Initial pair of lists of configurations
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% An anti-unification problem is given to antiunifyC as one configuration
+% to process and no final configuration: the pair (cons(c, null), null),
+% written with a LET in the statements below.
+
+  valid_plc_singleton: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      valid_plc?((cons(c, null), null))
+
+% A valid pair with exactly one configuration to process and no final
+% configuration is the initial pair of that configuration
+  singleton_plc_eta: LEMMA
+    FORALL (plc: valid_plc):
+      cons?(plc`1) AND null?(cdr(plc`1)) AND null?(plc`2) IMPLIES
+        plc = (cons(car(plc`1), null), null)
+
+% The fresh labels of antiunifyC are chosen outside the variables of the
+% initial pair, the same set used by antiunify on c.
+  vars_singleton_plc: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      LET plc: pair_lc = (cons(c, null), null) IN
+        antiunif_C[C_symbol].vars(plc) = antiunif.vars(c)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% The syntactic algorithm preserves the absence of commutative symbols
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+  C_free_DecF: LEMMA
+    FORALL (c: (antiunif.match_DecF_conf?)):
+      C_free_conf?(c) IMPLIES C_free_conf?(antiunif.DecF(c))
+
+  C_free_DecP: LEMMA
+    FORALL (c: (antiunif.match_DecP_conf?)):
+      C_free_conf?(c) IMPLIES C_free_conf?(antiunif.DecP(c))
+
+  C_free_Synt: LEMMA
+    FORALL (c: (antiunif.match_Synt_conf?)):
+      C_free_conf?(c) IMPLIES C_free_conf?(antiunif.Synt(c))
+
+  C_free_Solve: LEMMA
+    FORALL (c: (antiunif.match_Sol_conf?)):
+      C_free_conf?(c) IMPLIES C_free_conf?(antiunif.Solve(c))
+
+  C_free_antiunify: LEMMA
+    FORALL (c: (antiunif.validConfiguration?)):
+      C_free_conf?(c) IMPLIES C_free_conf?(antiunify(c))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Step-by-step correspondence on C-free configurations
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% The commutative decomposition never applies
+  C_free_no_DecCmmF: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) IMPLIES NOT antiunif_C[C_symbol].match_DecCmmF_conf?(c)
+
+% Repetition modulo C of a C-free AUT is syntactic repetition
+  AUT_repeated_in_C_free: LEMMA
+    FORALL (aut: antiunif_C[C_symbol].AUT, laut: list[antiunif_C[C_symbol].AUT]):
+      C_free_AUT?(aut) IMPLIES
+        antiunif_C[C_symbol].AUT_repeated_in?(aut, laut) =
+         antiunif.AUT_repeated_in?(aut, laut)
+
+  rep_AUT_in_C_free: LEMMA
+    FORALL (laut: (antiunif_C[C_symbol].first_AUT_repeated?)):
+      C_free_AUT?(car(laut)) IMPLIES
+        antiunif_C[C_symbol].rep_AUT_in(laut) = antiunif.rep_AUT_in(laut)
+
+% Decompose-Function
+  DecF_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) AND antiunif_C[C_symbol].match_DecF_conf?(c) IMPLIES
+        LET plc: valid_plc = (cons(c, null), null),
+            plcp = antiunif_C[C_symbol].DecF(plc) IN
+          null?(cdr(plcp`1)) AND null?(plcp`2) AND
+          car(plcp`1) = antiunif.DecF(c)
+
+% Decompose-Pairs
+  DecP_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) AND antiunif_C[C_symbol].match_DecP_conf?(c) IMPLIES
+        LET plc: valid_plc = (cons(c, null), null),
+            plcp = antiunif_C[C_symbol].DecP(plc) IN
+          null?(cdr(plcp`1)) AND null?(plcp`2) AND
+          car(plcp`1) = antiunif.DecP(c)
+
+% Syntactic
+  Synt_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].match_Synt_conf?)):
+      antiunif_C[C_symbol].Synt(c) = antiunif.Synt(c)
+
+% Solve (repeated and non-repeated)
+  Solve_C_syntactic: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].match_Sol_conf?)):
+      C_free_conf?(c) IMPLIES antiunif_C[C_symbol].Solve(c) = antiunif.Solve(c)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Absence of commutative symbols in pairs of lists of configurations
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% The first configuration of the pair stays C-free after a step of
+% antiunifyC (the other configurations are unchanged; see C_free_confs_cons).
+
+  C_free_car_DecF: LEMMA
+    FORALL (plc: valid_plc |
+              cons?(plc`1) AND antiunif_C[C_symbol].match_DecF_nonC_conf?(car(plc`1))):
+      C_free_conf?(car(plc`1)) IMPLIES
+        C_free_conf?(car(antiunif_C[C_symbol].DecF(plc)`1))
+
+  C_free_car_DecP: LEMMA
+    FORALL (plc: valid_plc |
+              cons?(plc`1) AND antiunif_C[C_symbol].match_DecP_conf?(car(plc`1))):
+      C_free_conf?(car(plc`1)) IMPLIES
+        C_free_conf?(car(antiunif_C[C_symbol].DecP(plc)`1))
+
+% Length of a nonempty list of configurations
+  length_cdr_confs: LEMMA
+    FORALL (l: list[(antiunif_C[C_symbol].validConfiguration?)]):
+      cons?(l) IMPLIES length(l) = 1 + length(cdr(l))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Extensional equivalence
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% If a configuration c contains no commutative symbol, then antiunifyC,
+% given the initial pair of c (c to process, no final configuration),
+% computes exactly one final configuration, and it is the output of the
+% syntactic algorithm on c.
+% (Proof idea: measure induction on size(c`unsolved), using the step
+% lemmas above, C_free_no_DecCmmF and vars_singleton_plc for the fresh
+% labels.)
+%
+% NOTE on fresh labels: the equality is exact because both algorithms
+% choose fresh labels with the same function (freshVar) applied to the
+% same set of variables (vars_singleton_plc), and the pair keeps the form
+% (cons(c', null), null) until c' is normal. With several configurations
+% to process, or with final ones, antiunifyC chooses labels outside the
+% variables of the whole pair, so its outputs agree with those of
+% antiunify only up to a renaming of the fresh labels; for arbitrary
+% pairs see antiunifyC_C_free_no_branching.
+
+  antiunifyC_syntactic_equivalence: THEOREM
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) IMPLIES
+        LET plc: valid_plc = (cons(c, null), null), res = antiunifyC(plc) IN
+          null?(res`1) AND res`2 = cons(antiunify(c), null)
+
+% Componentwise reading: same solved AUTs and same substitution, hence
+% the same generalization.
+  antiunifyC_syntactic_components: COROLLARY
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) IMPLIES
+        LET plc: valid_plc = (cons(c, null), null),
+            nc = car(antiunifyC(plc)`2), sc = antiunify(c) IN
+          nc`unsolved = sc`unsolved AND
+          nc`solved = sc`solved AND
+          nc`substitution = sc`substitution
+
+% For an arbitrary valid pair of lists whose configurations to process
+% are C-free, antiunifyC does not branch: each configuration to process
+% yields exactly one final one, and the final configurations already in
+% the pair are kept. (Proof: measure induction on the pair; DecCmmF never
+% applies, the other rules replace the first configuration by a single
+% C-free one, and a final configuration moves to the second list.)
+  antiunifyC_C_free_no_branching: LEMMA
+    FORALL (plc: valid_plc):
+      C_free_confs?(plc`1) IMPLIES
+        length(antiunifyC(plc)`2) = length(plc`1) + length(plc`2)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Soundness of the syntactic algorithm from soundness modulo C
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% A consequence of the functional equivalence of the commutative
+% anti-unification algorithm and the syntactic algorithm for C-free
+% problems (antiunifyC_syntactic_equivalence): on a C-free valid
+% configuration c, the output of the syntactic algorithm antiunify is a
+% sound generalization, in the sense of the syntactic theory antiunif.
+% (Proof idea: by antiunifyC_syntactic_equivalence, antiunify(c) is the
+% only final configuration that antiunifyC computes from the initial pair
+% (cons(c, null), null); C_antiunify_is_sound, with i = 0 and j = 0, gives
+% generalizer_C? for c`unsolved; since the AUTs of c`unsolved are C-free,
+% eq_C_C_free turns each equality modulo C into syntactic equality.)
+% The statement is that of antiunif.antiunify_is_sound, restricted to
+% C-free configurations that are valid modulo C.
+
+% Validity of lists of AUTs and the substitutions built from solved AUTs
+% have the same definitions in both theories
+  valid_AUTs_C_syntactic: LEMMA
+    FORALL (laut: list[antiunif_C[C_symbol].AUT]):
+      antiunif_C[C_symbol].valid_AUTs?(laut) = antiunif.valid_AUTs?(laut)
+
+  build_subs_C_syntactic: LEMMA
+    FORALL (laut: (antiunif_C[C_symbol].valid_AUTs?)):
+      antiunif_C[C_symbol].build_subs_left(laut) = antiunif.build_subs_left(laut) AND
+      antiunif_C[C_symbol].build_subs_right(laut) = antiunif.build_subs_right(laut)
+
+% On a C-free list of AUTs, a generalizer modulo C is a syntactic one
+% (eq_C_C_free, with eq_C_symmetric)
+  generalizer_C_C_free: LEMMA
+    FORALL (auts: (antiunif_C[C_symbol].valid_AUTs?),
+            sigma, rho, delta: nice_C_sub[C_symbol]):
+      C_free_AUTs?(auts) AND generalizer_C?(auts, sigma, rho, delta) IMPLIES
+        antiunif.generalizer?(auts, sigma, rho, delta)
+
+  antiunify_is_sound_via_C: COROLLARY
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?)):
+      C_free_conf?(c) IMPLIES
+        LET cf = antiunify(c),
+            sigma = cf`substitution,
+            rho_l = antiunif.build_subs_left(cf`solved),
+            rho_r = antiunif.build_subs_right(cf`solved) IN
+          antiunif.generalizer?(c`unsolved, sigma, rho_l, rho_r)
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% Completeness of the syntactic algorithm from completeness modulo C
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% A consequence of the functional equivalence of the commutative
+% anti-unification algorithm and the syntactic algorithm for C-free
+% problems (antiunifyC_syntactic_equivalence): on a C-free valid
+% configuration c, the substitution computed by the syntactic algorithm
+% antiunify is more general than any syntactic generalizer gamma of c, in
+% the sense of antiunif_synt_completeness.antiunif_is_complete.
+% (Proof: (1) since c`unsolved is C-free and dom(gamma) = labels(c`unsolved),
+% gamma is a C-substitution (generalizer_synt_C_sub); the lateral
+% substitutions tau_l, tau_r of the syntactic generalizer may contain
+% commutative symbols, but erasing them (C_erase_sub) yields C-substitutions
+% that are still witnesses for the C-free sides (C_erase_lateral); hence
+% gamma is a generalizer modulo C of c, i.e., generalizer_C? of
+% antiunif_C_completeness (generalizer_synt_generalizer_C).
+% (2) C_antiunif_is_complete on the initial pair (cons(c, null), null)
+% gives a final configuration nc of antiunifyC with
+% more_general_C?(gamma, nc`substitution, labels(c`unsolved)), i.e., a
+% substitution g with eq_C(subs(nc`substitution)(X), subs(append(g, gamma))(X))
+% for every X in labels(c`unsolved); by antiunifyC_syntactic_equivalence,
+% nc = antiunify(c).
+% (3) For X in labels(c`unsolved), subs(antiunify(c)`substitution)(X) is
+% C-free (antiunify_subs_C_free, from antiunify_is_sound_via_C), so the
+% equalities modulo C are syntactic equalities (eq_C_C_free), and the same
+% g witnesses more_general?.)
+% The statement is that of antiunif_synt_completeness.antiunif_is_complete,
+% restricted to C-free configurations that are valid modulo C.
+
+% Erasure of commutative symbols: C_erase(t) removes every occurrence of a
+% commutative symbol (keeping its argument). It is the identity on C-free
+% terms and commutes with substitutions, so it turns the lateral
+% substitutions of a syntactic generalizer into C-substitutions.
+  C_erase(t: first_order_term): RECURSIVE first_order_term =
+    CASES t OF
+      const(a): t,
+      variable(X): t,
+      unit: t,
+      pair(t1, t2): pair(C_erase(t1), C_erase(t2)),
+      app(f, u): IF C_symbol(f) THEN C_erase(u) ELSE app(f, C_erase(u)) ENDIF
+    ENDCASES
+  MEASURE t BY <<
+
+  C_erase_C_free: LEMMA
+    FORALL (t: first_order_term): C_free?(C_erase(t))
+
+  C_erase_id: LEMMA
+    FORALL (t: first_order_term): C_free?(t) IMPLIES C_erase(t) = t
+
+% Erasure applied to the terms of a substitution
+  C_erase_sub(sigma: sub): RECURSIVE sub =
+    CASES sigma OF
+      null: null,
+      cons(b, rest): cons((b`1, C_erase(b`2)), C_erase_sub(rest))
+    ENDCASES
+  MEASURE length(sigma)
+
+  C_erase_basic: LEMMA
+    FORALL (b: basic_sub, t: first_order_term):
+      C_erase(subs(b, t)) = subs((b`1, C_erase(b`2)), C_erase(t))
+
+  C_erase_subs: LEMMA
+    FORALL (sigma: sub, t: first_order_term):
+      C_erase(subs(sigma)(t)) = subs(C_erase_sub(sigma))(C_erase(t))
+
+  C_erase_sub_C_sub: LEMMA
+    FORALL (sigma: sub): C_sub?(C_erase_sub(sigma))
+
+% The application of a substitution to a variable, as a term
+  subs_X_variable: LEMMA
+    FORALL (s: sub, X: variable): subs(s)(X) = subs(s)(variable(X))
+
+% A term with a C-free instance is C-free
+  C_free_subs_inv: LEMMA
+    FORALL (sigma: sub, t: first_order_term):
+      C_free?(subs(sigma)(t)) IMPLIES C_free?(t)
+
+% Erasing a lateral substitution keeps it a witness for a C-free side
+  C_erase_lateral: LEMMA
+    FORALL (tau, gamma: sub, X: variable, t: first_order_term):
+      C_free?(t) AND subs(append(tau, gamma))(X) = t IMPLIES
+        subs(append(C_erase_sub(tau), gamma))(X) = t
+
+% A syntactic generalizer of a C-free configuration is a C-substitution and
+% a generalizer modulo C
+  generalizer_synt_C_sub: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?),
+            gamma: (antiunif_synt_completeness.generalizer?(c))):
+      C_free_conf?(c) IMPLIES C_sub?(gamma)
+
+  generalizer_synt_generalizer_C: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?),
+            gamma: (antiunif_synt_completeness.generalizer?(c))):
+      C_free_conf?(c) IMPLIES
+        C_sub?(gamma) AND antiunif_C_completeness[C_symbol].generalizer_C?(c)(gamma)
+
+% On the labels of a C-free configuration, the substitution computed by the
+% syntactic algorithm has C-free values (by antiunify_is_sound_via_C)
+  antiunify_subs_C_free: LEMMA
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?), X: variable):
+      C_free_conf?(c) AND member(X, antiunif.labels(c`unsolved)) IMPLIES
+        C_free?(subs(antiunify(c)`substitution)(X))
+
+  antiunif_is_complete_via_C: COROLLARY
+    FORALL (c: (antiunif_C[C_symbol].validConfiguration?),
+            gamma: (antiunif_synt_completeness.generalizer?(c))):
+      C_free_conf?(c) IMPLIES
+        more_general?(gamma, antiunify(c)`substitution, antiunif.labels(c`unsolved))
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+END antiunif_CversusSynt_conservativity
