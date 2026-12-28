@@ -1,0 +1,167 @@
+worked_examples: THEORY  % Merhaba
+%-------------------------------------------------------------------------
+% Numeric examples, one per decomposition: the executable definitions of
+% the library applied to small matrices whose square roots are rational,
+% each proved by symbolic evaluation (not by the ground evaluator). LU with
+% a pivot swap, Gram-Schmidt QR, Cholesky, least squares with the
+% pseudo-inverse, and one-sided Jacobi on a 3 x 2 matrix with its SVD.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/05/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_decomposition
+IMPORTING qr_gram_schmidt
+IMPORTING cholesky_decomposition
+IMPORTING least_squares[3, 2]
+IMPORTING pseudo_inverse[3, 2]
+IMPORTING jacobi_sweep[2]
+IMPORTING jacobi_off_def[2]
+IMPORTING jacobi_rotation_algebra
+IMPORTING jacobi_svd_approx[2]
+IMPORTING svd_existence
+IMPORTING reals@sqrt
+
+%-- Constructors ----------------------------------------------------------
+
+% Matrices given row by row, and vectors.
+m2(a, b, c, d: real): rmat =
+    makematrix(2, 2, [: [: a, b :], [: c, d :] :])
+
+m32(a, b, c, d, e, f: real): rmat =
+    makematrix(3, 2, [: [: a, b :], [: c, d :], [: e, f :] :])
+
+m23(a, b, c, d, e, f: real): rmat =
+    makematrix(2, 3, [: [: a, b, c :], [: d, e, f :] :])
+
+v2(a, b: real): rvec = makevec(2, [: a, b :])
+
+v3(a, b, c: real): rvec =
+    makevec(3, [: a, b, c :])
+
+%-- Rational square roots -------------------------------------------------
+
+sqrt_4_25: LEMMA sqrt(4/25) = 2/5
+sqrt_625_576: LEMMA sqrt(625/576) = 25/24
+sqrt_25_16: LEMMA sqrt(25/16) = 5/4
+
+%-- LU with a pivot swap --------------------------------------------------
+
+% P A = L U for A = [[2, 1], [4, 3]].
+luA: square_mat(2) = m2(2, 1, 4, 3)
+luL: square_mat(2) = m2(1, 0, 1/2, 1)
+luU: square_mat(2) = m2(4, 3, 0, -1/2)
+luP: square_mat(2) = m2(0, 1, 1, 0)
+
+lu_example_factors: LEMMA
+    lu_decompose(2)(luA)`L = luL AND lu_decompose(2)(luA)`U = luU AND lu_decompose(2)(luA)`P = luP
+
+lu_example_reconstruct: LEMMA rmat_mult(luP, luA) = rmat_mult(luL, luU)
+
+%-- QR by Gram-Schmidt ----------------------------------------------------
+
+% A = [[3, 1], [4, 2]] = Q R with Q = [[3/5, -4/5], [4/5, 3/5]].
+qrA: square_mat(2) = m2(3, 1, 4, 2)
+qrQ: square_mat(2) = m2(3/5, -4/5, 4/5, 3/5)
+qrR: square_mat(2) = m2(5, 11/5, 0, 2/5)
+
+v2_nonzero: LEMMA FORALL (a, b: real): a /= 0 IMPLIES v2(a, b) /= zero_vecN(2)
+
+% The Gram-Schmidt intermediates, one step at a time.
+qr_raw0: LEMMA gs_raw_col(2, 2)(qrA)(0) = v2(3, 4)
+qr_build1: LEMMA gs_build(2, 2)(qrA)(1) = m2(3/5, 0, 4/5, 0)
+qr_raw1: LEMMA gs_raw_col(2, 2)(qrA)(1) = v2(-8/25, 6/25)
+qr_Q_example: LEMMA Q(2, 2)(qrA) = qrQ
+qr_R_example: LEMMA R(2, 2)(qrA) = qrR
+qr_example_reconstruct: LEMMA rmat_mult(qrQ, qrR) = qrA
+qr_example_orthogonal: LEMMA rmat_mult(rmat_transpose(qrQ), qrQ) = identity_matrix(2)
+
+%-- Cholesky --------------------------------------------------------------
+
+% A = [[4, 2], [2, 5]] = L L^T with L = [[2, 0], [1, 2]], by way of the LDL
+% factors.
+chA: square_mat(2) = m2(4, 2, 2, 5)
+chL: square_mat(2) = m2(2, 0, 1, 2)
+
+ldl_example: LEMMA L(2)(chA) = m2(1, 0, 1/2, 1) AND D(2)(chA) = v2(4, 4)
+chol_example: LEMMA chol_L(2)(chA) = chL
+chol_example_reconstruct: LEMMA rmat_mult(chL, rmat_transpose(chL)) = chA
+
+%-- Least squares and the pseudo-inverse ----------------------------------
+
+% A = [[1, 0], [0, 1], [1, 1]], b = (1, 2, 4): A^T A = [[2, 1], [1, 2]],
+% x* = (4/3, 7/3), and pinv_normal(A) satisfies the Moore-Penrose identities.
+lsA: lsmat = m32(1, 0, 0, 1, 1, 1)
+lsb: rvecN(3) = v3(1, 2, 4)
+lsN: square_mat(2) = m2(2, 1, 1, 2)
+lsNinv: square_mat(2) = m2(2/3, -1/3, -1/3, 2/3)
+lsx: rvecN(2) = v2(4/3, 7/3)
+lsPinv: pinvmat = m23(2/3, -1/3, 1/3, -1/3, 2/3, 1/3)
+
+ls_example_full_column_rank: LEMMA full_column_rank?(lsA)
+ls_example_gram_matrix: LEMMA gram_matrix(lsA) = lsN
+ls_example_NNinv: LEMMA rmat_mult(lsN, lsNinv) = identity_matrix(2)
+ls_example_NinvN: LEMMA rmat_mult(lsNinv, lsN) = identity_matrix(2)
+ls_example_inverse: LEMMA matrix_inverse(2)(lsN) = lsNinv
+ls_example_solution: LEMMA least_squares_solution(lsA, lsb) = lsx
+ls_example_residual: LEMMA residual(lsA, lsx, lsb) = v3(1/3, 1/3, -1/3)
+ls_example_residual_orthogonal: LEMMA rmat_vec_mult(rmat_transpose(lsA), v3(1/3, 1/3, -1/3)) = zero_vecN(2)
+pinv_example: LEMMA pinv_normal(lsA) = lsPinv
+pinv_example_moore_penrose: LEMMA moore_penrose?(lsA, lsPinv)
+
+%-- One-sided Jacobi ------------------------------------------------------
+
+% Columns (1, 0, 3) and (0, 1, 4): one rotation, c = 4/5 and s = 3/5, makes
+% them orthogonal, with squared norms 1 and 26; later sweeps change nothing.
+jA: {A: rmat | nrows(A) = 3 AND ncols(A) = 2} = m32(1, 0, 0, 1, 3, 4)
+jB: {A: rmat | nrows(A) = 3 AND ncols(A) = 2} = m32(4/5, 3/5, -3/5, 4/5, 0, 5)
+
+jacobi_t_example: LEMMA jacobi_t(7/24) = 3/4
+jacobi_c_example: LEMMA jacobi_c(7/24) = 4/5
+jacobi_s_example: LEMMA jacobi_s(7/24) = 3/5
+jacobi_rotate_example: LEMMA jacobi_rotate(jA, 0, 1) = jB
+jacobi_sweep_example: LEMMA jacobi_sweep_colcyclic(jA) = jB
+jacobi_example_orthogonal: LEMMA rvec_dot(col(jB, 0), col(jB, 1)) = 0
+jacobi_example_off_diag_frob: LEMMA off_diag_frob(jB) = 0
+jacobi_example_singular_values: LEMMA
+    rvec_dot(col(jB, 0), col(jB, 0)) = 1 AND rvec_dot(col(jB, 1), col(jB, 1)) = 26
+jacobi_rotate_fixed_example: LEMMA jacobi_rotate(jB, 0, 1) = jB
+jacobi_sweep_fixed_example: LEMMA jacobi_sweep_colcyclic(jB) = jB
+jacobi_iterate_example_aux: LEMMA FORALL (k: nat): jacobi_iterate_colcyclic(jA, k + 1) = jB
+jacobi_iterate_example: LEMMA FORALL (k: nat): k >= 1 IMPLIES jacobi_iterate_colcyclic(jA, k) = jB
+
+%-- The SVD computed by the sweep -----------------------------------------
+
+% A = U S V^T with S = diag(1, sqrt(26)) and V the rotation; from sweep 1 on,
+% svd_approx_S is S and the accumulated rotation matrix is V.
+s26: posreal = sqrt(26)
+
+s26_sq: LEMMA s26 * s26 = 26
+
+jU: {A: rmat | nrows(A) = 3 AND ncols(A) = 2} =
+    m32(4/5, 3 / (5 * s26), -3/5, 4 / (5 * s26), 0, 5 / s26)
+jS: square_mat(2) = m2(1, 0, 0, s26)
+jV: square_mat(2) = m2(4/5, 3/5, -3/5, 4/5)
+
+jacobi_example_US: LEMMA jB = rmat_mult(jU, jS)
+jacobi_example_V_orthogonal: LEMMA
+    is_orthogonal?(jV) AND rmat_mult(rmat_transpose(jV), jV) = identity_matrix(2)
+jacobi_example_U_orthonormal: LEMMA is_orthonormal_cols?(jU)
+jacobi_example_S_diagonal: LEMMA rect_diagonal_nonneg?(jS)
+jacobi_example_svd: LEMMA jA = rmat_mult(rmat_mult(jU, jS), rmat_transpose(jV))
+jacobi_example_S: LEMMA FORALL (k: nat): k >= 1 IMPLIES jacobi_svd_approx[2].svd_approx_S(jA, k) = jS
+jacobi_example_V_sweep: LEMMA jacobi_v_accumulate[2].V_sweep_colcyclic(jA) = jV
+jacobi_example_V_sweep_fixed: LEMMA jacobi_v_accumulate[2].V_sweep_colcyclic(jB) = identity_matrix(2)
+jacobi_example_V_aux: LEMMA FORALL (k: nat): jacobi_v_accumulate[2].V_iterate_colcyclic(jA, k + 1) = jV
+jacobi_example_V: LEMMA FORALL (k: nat): k >= 1 IMPLIES jacobi_v_accumulate[2].V_iterate_colcyclic(jA, k) = jV
+
+%________________________________________________________
+% "A large quantity of examples is indispensable."
+%                                          - Augustus De Morgan
+
+  % ~The End~ %
+  END worked_examples

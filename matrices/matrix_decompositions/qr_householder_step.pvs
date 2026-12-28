@@ -1,0 +1,114 @@
+qr_householder_step: THEORY  % Ola
+%-------------------------------------------------------------------------
+% One Householder QR step at column k of an m x n matrix R: x is column k
+% of R with the entries above row k set to 0, v = x - ||x|| e_k, and
+% H = I - 2 v v^T / (v . v) (H = I if v = 0, in particular if k >= m).
+% Column k of H R is that of R above row k, ||x|| in row k and 0 below;
+% the columns j < k that are zero below row j do not change.
+%   Main results: hh_H_col_k, hh_H_col_preserved
+%   Proof:       2 (v . x) = v . v (hh_reflect_coeff), so H x = x - v;
+%                v . c = 0 for every column c that is zero from row k on
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/04/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rvec_orthonormal_basis
+
+%-- The Householder vector and matrix -------------------------------------
+
+hmat(m, n: posnat): TYPE = {R: rmat | nrows(R) = m AND ncols(R) = n}
+
+hh_x(m, n: posnat)(R: hmat(m, n), k: below(n)): rvecN(m) =
+    makevec(m, LAMBDA (i: below(m)): IF i < k THEN 0 ELSE at(R, i, k) ENDIF)
+
+hh_v(m, n: posnat)(R: hmat(m, n), k: below(n)): rvecN(m) =
+    IF k < m
+    THEN rvec_sub(hh_x(m, n)(R, k), rvec_scale(rvec_norm(hh_x(m, n)(R, k)), std_basis(m)(k)))
+    ELSE zero_vecN(m)
+    ENDIF
+
+hh_H(m, n: posnat)(R: hmat(m, n), k: below(n)): rmat = householder(m)(hh_v(m, n)(R, k))
+
+nrows_ncols_hh_H: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)):
+      nrows(hh_H(m, n)(R, k)) = m AND ncols(hh_H(m, n)(R, k)) = m
+
+at_hh_x: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), i: below(m)):
+      at(hh_x(m, n)(R, k), i) = IF i < k THEN 0 ELSE at(R, i, k) ENDIF
+
+at_hh_v: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), i: below(m)):
+      at(hh_v(m, n)(R, k), i) =
+        IF i < k OR k >= m THEN 0
+        ELSIF i = k THEN at(R, k, k) - rvec_norm(hh_x(m, n)(R, k))
+        ELSE at(R, i, k) ENDIF
+
+%-- Dot products ----------------------------------------------------------
+
+% Two dot products with the same termwise products are equal
+init_rvec_dot_termwise: LEMMA
+    FORALL (r: nat):
+      FORALL (u: rvec, v, w, z: rvecN(length(u))):
+        r <= length(u) AND
+        (FORALL (i: below(length(u))): at(u, i) * at(v, i) = at(w, i) * at(z, i)) IMPLIES
+        init_rvec_dot(u, v, r) = init_rvec_dot(w, z, r)
+
+rvec_dot_termwise: LEMMA
+    FORALL (u: rvec, v, w, z: rvecN(length(u))):
+      (FORALL (i: below(length(u))): at(u, i) * at(v, i) = at(w, i) * at(z, i)) IMPLIES
+      rvec_dot(u, v) = rvec_dot(w, z)
+
+hh_v_dot_col_k: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)):
+      rvec_dot(hh_v(m, n)(R, k), col(R, k)) = rvec_dot(hh_v(m, n)(R, k), hh_x(m, n)(R, k))
+
+hh_v_dot_col_zero: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), j: below(n)):
+      j < k AND (FORALL (i: below(m)): i > j IMPLIES at(R, i, j) = 0) IMPLIES
+      rvec_dot(hh_v(m, n)(R, k), col(R, j)) = 0
+
+hh_reflect_coeff: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)):
+      k < m IMPLIES
+      2 * rvec_dot(hh_v(m, n)(R, k), hh_x(m, n)(R, k)) =
+        rvec_dot(hh_v(m, n)(R, k), hh_v(m, n)(R, k))
+
+%-- The product H R -------------------------------------------------------
+hh_H_col: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), j: below(n)):
+      col(rmat_mult(hh_H(m, n)(R, k), R), j) = rmat_vec_mult(hh_H(m, n)(R, k), col(R, j))
+
+hh_H_apply_orth: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), w: rvecN(m)):
+      rvec_dot(hh_v(m, n)(R, k), w) = 0 IMPLIES rmat_vec_mult(hh_H(m, n)(R, k), w) = w
+
+hh_H_apply_col_k: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)):
+      rmat_vec_mult(hh_H(m, n)(R, k), col(R, k)) = rvec_sub(col(R, k), hh_v(m, n)(R, k))
+
+hh_H_col_k: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), i: below(m)):
+      at(rmat_mult(hh_H(m, n)(R, k), R), i, k) =
+        IF i < k THEN at(R, i, k)
+        ELSIF i = k THEN rvec_norm(hh_x(m, n)(R, k))
+        ELSE 0 ENDIF
+
+hh_H_col_preserved: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n), j: below(n), i: below(m)):
+      j < k AND (FORALL (l: below(m)): l > j IMPLIES at(R, l, j) = 0) IMPLIES
+      at(rmat_mult(hh_H(m, n)(R, k), R), i, j) = at(R, i, j)
+
+%________________________________________________________
+% "It is written in mathematical language, and its characters are
+%  triangles, circles and other geometric figures, without which it
+%  is impossible to humanly understand a word"
+%                                             - Galileo Galilei
+
+  % ~The End~ %
+END qr_householder_step

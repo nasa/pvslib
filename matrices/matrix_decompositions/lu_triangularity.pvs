@@ -1,0 +1,170 @@
+lu_triangularity: THEORY  % Guten Tag
+%-------------------------------------------------------------------------
+% The U factor of lu_decompose is upper triangular. The invariant at
+% column i of lu_step: every column c < i of U is zero below the
+% diagonal. Partial pivoting puts an entry of largest modulus at (i, i),
+% so a zero pivot means column i is already zero below the diagonal.
+%   Main result: lu_U_upper_triangular
+%   Proof:       induction on n - i over lu_step, and on n - r over
+%                eliminate_from
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/20/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_correctness
+
+%-- Columns zero below the diagonal ---------------------------------------
+
+eliminate_from_U_row_unchanged_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+        m = n - r AND k < r IMPLIES
+        at(eliminate_from(n, st, i, r)`U, k, c) = at(st`U, k, c)
+
+eliminate_from_U_row_unchanged: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+      k < r IMPLIES at(eliminate_from(n, st, i, r)`U, k, c) = at(st`U, k, c)
+
+% Column c of U is zero below the diagonal
+U_col_zero_below_diag(n: posnat, U: square_mat(n), c: below(n)): bool =
+    FORALL (k: below(n)): k > c IMPLIES at(U, k, c) = 0
+
+at_rmat_swap_rows: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), r: below(n), c: below(n)):
+      at(rmat_swap_rows(n)(M, i, p), r, c) =
+        (IF r = i THEN at(M, p, c) ELSIF r = p THEN at(M, i, c) ELSE at(M, r, c) ENDIF)
+
+% Row operations on rows > c keep column c zero below the diagonal
+rmat_add_scaled_row_col_zero_preserved: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), i: below(n), m: real, c: below(n)):
+      r > c AND i > c AND (FORALL (k: below(n)): k > c IMPLIES at(M, k, c) = 0)
+      IMPLIES
+      (FORALL (k: below(n)): k > c IMPLIES at(rmat_add_scaled_row(n)(M, r, i, m), k, c) = 0)
+
+rmat_swap_rows_col_zero_preserved: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), c: below(n)):
+      i > c AND p > c AND (FORALL (k: below(n)): k > c IMPLIES at(M, k, c) = 0)
+      IMPLIES
+      (FORALL (k: below(n)): k > c IMPLIES at(rmat_swap_rows(n)(M, i, p), k, c) = 0)
+
+%-- The columns c < i -----------------------------------------------------
+
+% eliminate_from at column i, starting at a row r > i, keeps each column
+% c < i zero below the diagonal
+eliminate_from_U_col_zero_preserved_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), c: below(n)):
+        m = n - r AND c < i AND r > i AND U_col_zero_below_diag(n, st`U, c)
+        IMPLIES
+        U_col_zero_below_diag(n, eliminate_from(n, st, i, r)`U, c)
+
+eliminate_from_U_col_zero_preserved: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), c: below(n)):
+      c < i AND r > i AND U_col_zero_below_diag(n, st`U, c)
+      IMPLIES
+      U_col_zero_below_diag(n, eliminate_from(n, st, i, r)`U, c)
+
+rmat_swap_rows_col_zero_preserved_upto: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n)):
+      p >= i AND (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, M, c))
+      IMPLIES
+      (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, rmat_swap_rows(n)(M, i, p), c))
+
+%-- Column i --------------------------------------------------------------
+
+% One elimination step at row r > i keeps |U(k, i)| <= |U(i, i)|, k >= i
+eliminate_from_step_preserves_pivot_max: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: below(n)):
+      r > i AND
+      (FORALL (k: below(n)): k >= i IMPLIES abs(at(st`U, k, i)) <= abs(at(st`U, i, i)))
+      IMPLIES
+      (FORALL (k: below(n)):
+        k >= i IMPLIES
+        abs(at(rmat_add_scaled_row(n)(st`U, r, i, -div_safe(at(st`U, r, i), at(st`U, i, i))), k, i))
+        <=
+        abs(at(rmat_add_scaled_row(n)(st`U, r, i, -div_safe(at(st`U, r, i), at(st`U, i, i))), i, i)))
+
+% After the pivot swap, U(i, i) has the largest modulus in column i among
+% the rows k >= i
+lu_step_swap_establishes_pivot_max: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n)):
+      LET p = pivot_row(n, U, i),
+          st1U = IF p = i THEN U ELSE rmat_swap_rows(n)(U, i, p) ENDIF
+      IN FORALL (k: below(n)): k >= i IMPLIES abs(at(st1U, k, i)) <= abs(at(st1U, i, i))
+
+% Elimination zeroes the rows k >= r in column i; when the pivot is zero
+% these entries are already zero, by the maximality of the pivot
+eliminate_from_establishes_col_zero_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n)):
+        m = n - r AND r > i AND
+        (FORALL (k: below(n)): k >= i IMPLIES abs(at(st`U, k, i)) <= abs(at(st`U, i, i)))
+        IMPLIES
+        (FORALL (k: below(n)): i < k AND k >= r IMPLIES at(eliminate_from(n, st, i, r)`U, k, i) = 0)
+
+eliminate_from_step_establishes_col_eq_i: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (k: below(n)): k >= i IMPLIES abs(at(st1`U, k, i)) <= abs(at(st1`U, i, i)))
+      IMPLIES
+      U_col_zero_below_diag(n, eliminate_from(n, st1, i, i + 1)`U, i)
+
+eliminate_from_step_establishes_col_le_i: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, st1`U, c)) AND
+      (FORALL (k: below(n)): k >= i IMPLIES abs(at(st1`U, k, i)) <= abs(at(st1`U, i, i)))
+      IMPLIES
+      (FORALL (c: below(n)): c <= i IMPLIES U_col_zero_below_diag(n, eliminate_from(n, st1, i, i + 1)`U, c))
+
+eliminate_from_step_establishes_col_lt_i_plus_1: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, st1`U, c)) AND
+      (FORALL (k: below(n)): k >= i IMPLIES abs(at(st1`U, k, i)) <= abs(at(st1`U, i, i)))
+      IMPLIES
+      (FORALL (c: below(n)): c < i + 1 IMPLIES U_col_zero_below_diag(n, eliminate_from(n, st1, i, i + 1)`U, c))
+
+%-- Induction over the columns --------------------------------------------
+
+pivot_row_range: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n)):
+      pivot_row(n, U, i) >= i
+
+lu_step_swap_preserves_col_zero_upto: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, U, c))
+      IMPLIES
+      LET p = pivot_row(n, U, i),
+          st1U = IF p = i THEN U ELSE rmat_swap_rows(n)(U, i, p) ENDIF
+      IN FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, st1U, c)
+
+% By induction on m = n - i
+lu_step_extends_U_col_zero_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n)):
+        m = n - i AND (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, st`U, c))
+        IMPLIES
+        (FORALL (c: below(n)): c < n IMPLIES U_col_zero_below_diag(n, lu_step(n, st, i)`U, c))
+
+lu_step_extends_U_col_zero: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES U_col_zero_below_diag(n, st`U, c))
+      IMPLIES
+      (FORALL (c: below(n)): c < n IMPLIES U_col_zero_below_diag(n, lu_step(n, st, i)`U, c))
+
+%-- Main theorem ----------------------------------------------------------
+
+lu_U_upper_triangular: LEMMA
+    FORALL (n: posnat, A: square_mat(n)):
+      is_upper_triangular?(lu_decompose(n)(A)`U)
+
+%________________________________________________________
+% "Each problem that I solved became a rule, which served afterwards
+%  to solve other problems."
+%                                              - René Descartes
+
+  % ~The End~ %
+END lu_triangularity

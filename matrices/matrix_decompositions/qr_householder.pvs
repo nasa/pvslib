@@ -1,0 +1,88 @@
+qr_householder: THEORY  % Merhaba
+%-------------------------------------------------------------------------
+% Householder QR and the existence of a QR factorization of every m x n
+% matrix A, with no hypothesis on A: from R_0 = A and Q_0 = I, step k sets
+% R_{k+1} = H_k R_k and Q_{k+1} = Q_k H_k, H_k the Householder matrix of
+% column k of R_k (qr_householder_step). Q = Q_n is orthogonal, R = R_n is
+% upper triangular with a nonnegative diagonal, and A = Q R.
+%   Main result: qr_every_matrix
+%   Proof:       induction on k: Q_k R_k = A (H_k H_k = I), Q_k orthogonal,
+%                columns j < k of R_k zero below row j with R_k(j, j) >= 0
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/04/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING qr_householder_step
+IMPORTING rmat_orthogonal_two_sided
+IMPORTING triangular_solve
+
+%-- The iteration ---------------------------------------------------------
+
+hh_R(m, n: posnat)(A: hmat(m, n))(k: upto(n)): RECURSIVE hmat(m, n) =
+    IF k = 0 THEN A
+    ELSE rmat_mult(hh_H(m, n)(hh_R(m, n)(A)(k - 1), k - 1), hh_R(m, n)(A)(k - 1))
+    ENDIF
+  MEASURE k
+
+hh_Q(m, n: posnat)(A: hmat(m, n))(k: upto(n)): RECURSIVE hmat(m, m) =
+    IF k = 0 THEN identity_matrix(m)
+    ELSE rmat_mult(hh_Q(m, n)(A)(k - 1), hh_H(m, n)(hh_R(m, n)(A)(k - 1), k - 1))
+    ENDIF
+  MEASURE k
+
+house_Q(m, n: posnat)(A: hmat(m, n)): hmat(m, m) = hh_Q(m, n)(A)(n)
+
+house_R(m, n: posnat)(A: hmat(m, n)): hmat(m, n) = hh_R(m, n)(A)(n)
+
+hh_R_succ: LEMMA
+    FORALL (m, n: posnat, A: hmat(m, n), k: below(n)):
+      hh_R(m, n)(A)(k + 1) = rmat_mult(hh_H(m, n)(hh_R(m, n)(A)(k), k), hh_R(m, n)(A)(k))
+
+hh_Q_succ: LEMMA
+    FORALL (m, n: posnat, A: hmat(m, n), k: below(n)):
+      hh_Q(m, n)(A)(k + 1) = rmat_mult(hh_Q(m, n)(A)(k), hh_H(m, n)(hh_R(m, n)(A)(k), k))
+
+%-- Invariants ------------------------------------------------------------
+
+hh_H_involutive: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)):
+      rmat_mult(hh_H(m, n)(R, k), hh_H(m, n)(R, k)) = identity_matrix(m)
+
+hh_H_orthogonal: LEMMA
+    FORALL (m, n: posnat, R: hmat(m, n), k: below(n)): is_orthogonal?(hh_H(m, n)(R, k))
+
+hh_QR_invariant: LEMMA
+    FORALL (k: nat, m, n: posnat, A: hmat(m, n)):
+      k <= n IMPLIES rmat_mult(hh_Q(m, n)(A)(k), hh_R(m, n)(A)(k)) = A
+
+hh_Q_orthogonal: LEMMA
+    FORALL (k: nat, m, n: posnat, A: hmat(m, n)):
+      k <= n IMPLIES is_orthogonal?(hh_Q(m, n)(A)(k))
+
+hh_R_invariant: LEMMA
+    FORALL (k: nat, m, n: posnat, A: hmat(m, n)):
+      k <= n IMPLIES
+      (FORALL (i: below(m), j: below(n)): j < k AND i > j IMPLIES at(hh_R(m, n)(A)(k), i, j) = 0) AND
+      (FORALL (j: below(n)): j < k AND j < m IMPLIES at(hh_R(m, n)(A)(k), j, j) >= 0)
+
+%-- Main theorem ----------------------------------------------------------
+qr_every_matrix: THEOREM
+    FORALL (m, n: posnat, A: rmat | nrows(A) = m AND ncols(A) = n):
+      A = rmat_mult(house_Q(m, n)(A), house_R(m, n)(A)) AND
+      is_orthogonal?(house_Q(m, n)(A)) AND
+      rmat_mult(rmat_transpose(house_Q(m, n)(A)), house_Q(m, n)(A)) = identity_matrix(m) AND
+      is_upper_triangular?(house_R(m, n)(A)) AND
+      (FORALL (j: below(n)): j < m IMPLIES at(house_R(m, n)(A), j, j) >= 0)
+
+%________________________________________________________
+% "In Deductive Reasoning, we cannot have any truth in the
+%  conclusion which is not virtually contained in the premises."
+%                                             - William Whewell
+
+  % ~The End~ %
+END qr_householder

@@ -1,0 +1,255 @@
+triangular_solve: THEORY  % Howdy
+%-------------------------------------------------------------------------
+% Lower and upper triangular matrices, nonsingular triangular matrices
+% (nonzero diagonal), and forward and backward substitution:
+% solve_forward(n)(L, b) solves L x = b for a nonsingular lower
+% triangular L, and solve_backward(n)(U, b) solves U x = b for a
+% nonsingular upper triangular U.
+%   Main results: solve_forward_correct, solve_backward_correct
+%   Proof:        induction on the number of solved rows; row r of L x is
+%                 forward_sum plus the diagonal term (similarly for U).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+  IMPORTING matrix_def[real]
+  IMPORTING real_vector_def
+  IMPORTING real_vector_ops
+  IMPORTING real_matrix_def
+  IMPORTING real_matrix_ops
+  IMPORTING matrix_inverse_def
+
+%-- Triangular matrices ---------------------------------------------------
+
+  % Square matrix of size n x n
+  square_mat(n: posnat): TYPE = {M: mat | nrows(M) = n AND ncols(M) = n}
+
+  % Triangular matrix predicates.  They apply to m x n matrices, as for the
+  % m x n upper triangular factor R of a QR factorization A = Q R.
+  is_lower_triangular?(M: mat): bool =
+    FORALL (i: below(nrows(M)), j: below(ncols(M))):
+      i < j IMPLIES at(M, i, j) = 0
+
+  is_upper_triangular?(M: mat): bool =
+    FORALL (i: below(nrows(M)), j: below(ncols(M))):
+      i > j IMPLIES at(M, i, j) = 0
+
+  % Nonsingular triangular matrix (square, nonzero diagonal)
+  nonsingular_lower?(M: mat): bool =
+    is_lower_triangular?(M) AND
+    nrows(M) = ncols(M) AND
+    FORALL (i: below(nrows(M))): at(M, i, i) /= 0
+
+  nonsingular_upper?(M: mat): bool =
+    is_upper_triangular?(M) AND
+    nrows(M) = ncols(M) AND
+    FORALL (i: below(nrows(M))): at(M, i, i) /= 0
+
+  % Nonsingular lower triangular matrix of size n x n
+  nonsingular_lower_mat(n: posnat): TYPE =
+    {M: square_mat(n) | is_lower_triangular?(M) AND FORALL (i: below(n)): at(M, i, i) /= 0}
+
+  % Nonsingular upper triangular matrix of size n x n
+  nonsingular_upper_mat(n: posnat): TYPE =
+    {M: square_mat(n) | is_upper_triangular?(M) AND FORALL (i: below(n)): at(M, i, i) /= 0}
+
+%-- Forward substitution --------------------------------------------------
+
+  % forward_sum(n, L, x, i, j) = sum(k = 0 to j-1) L[i,k] * x[k]
+  forward_sum(n: posnat, L: nonsingular_lower_mat(n), x: rvecN(n), i: below(n), j: upto(i)): RECURSIVE real =
+    IF j = 0 THEN 0
+    ELSE forward_sum(n, L, x, i, j-1) + at(L, i, j-1) * at(x, j-1)
+    ENDIF
+  MEASURE j
+
+  % x[i] = (b[i] - sum(j=0 to i-1) L[i,j]*x[j]) / L[i,i]
+  solve_forward_element(n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n), x_partial: rvecN(n), i: below(n)): real =
+    (at(b, i) - forward_sum(n, L, x_partial, i, i)) / at(L, i, i)
+
+  % The entries x[0..i] of the solution of L x = b; the entries above i are 0
+  solve_forward_from(n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n), i: below(n)): RECURSIVE rvecN(n) =
+    IF i = 0 THEN
+      % Base case: x[0] = b[0] / L[0,0]
+      makevec(n, LAMBDA (k: below(n)): IF k = 0 THEN at(b, 0) / at(L, 0, 0) ELSE 0 ENDIF)
+    ELSE
+      % Recursive case: compute x[0..i] from x[0..i-1]
+      LET x_prev = solve_forward_from(n, L, b, i-1),
+          x_i = solve_forward_element(n, L, b, x_prev, i)
+      IN makevec(n, LAMBDA (k: below(n)): IF k <= i THEN
+                                              IF k = i THEN x_i ELSE at(x_prev, k) ENDIF
+                                           ELSE 0 ENDIF)
+    ENDIF
+  MEASURE i
+
+  % Forward substitution: the solution of L x = b
+  solve_forward(n: posnat)(L: nonsingular_lower_mat(n), b: rvecN(n)): rvecN(n) =
+    solve_forward_from(n, L, b, n-1)
+
+%-- Correctness of forward substitution -----------------------------------
+
+  at_row: LEMMA
+    FORALL (A: mat, i: below(nrows(A)), k: below(ncols(A))):
+      at(row(A, i), k) = at(A, i, k)
+
+  length_row: LEMMA
+    FORALL (A: mat, i: below(nrows(A))):
+      length(row(A, i)) = ncols(A)
+
+  forward_sum_step: LEMMA
+    FORALL (n: posnat, L: nonsingular_lower_mat(n), x: rvecN(n), i: below(n), j: below(n)):
+      j < i IMPLIES
+      forward_sum(n, L, x, i, j + 1) = forward_sum(n, L, x, i, j) + at(L, i, j) * at(x, j)
+
+  rvec_dot_row_forward_correspondence: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, L: nonsingular_lower_mat(n), x: rvecN(n), r: below(n)):
+        j <= r IMPLIES
+        init_rvec_dot(row(L, r), x, j) = forward_sum(n, L, x, r, j)
+
+  % Row r of L x: the entries of row r right of the diagonal are 0
+  rvec_dot_row_lower_triangular_split: LEMMA
+    FORALL (n: posnat, L: nonsingular_lower_mat(n), x: rvecN(n), r: below(n)):
+      rvec_dot(row(L, r), x) = forward_sum(n, L, x, r, r) + at(L, r, r) * at(x, r)
+
+  % forward_sum(n, L, x, i, j) depends only on the entries x[k], k < j
+  forward_sum_extensional: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, L: nonsingular_lower_mat(n), x: rvecN(n), y: rvecN(n), i: below(n)):
+        j <= i AND (FORALL (k: below(n)): k < j IMPLIES at(x, k) = at(y, k))
+        IMPLIES
+        forward_sum(n, L, x, i, j) = forward_sum(n, L, y, i, j)
+
+  % The step that computes x[i+1] solves row i+1
+  solve_forward_step_diag: LEMMA
+    FORALL (n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n), i: below(n)):
+      i + 1 < n
+      IMPLIES
+      rvec_dot(row(L, i + 1), solve_forward_from(n, L, b, i + 1)) = at(b, i + 1)
+
+  % The rows r <= i stay solved by the step that computes x[i+1]
+  solve_forward_step_carry: LEMMA
+    FORALL (n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n), i: below(n), r: nat):
+      i + 1 < n AND r <= i AND
+      rvec_dot(row(L, r), solve_forward_from(n, L, b, i)) = at(b, r)
+      IMPLIES
+      rvec_dot(row(L, r), solve_forward_from(n, L, b, i + 1)) = at(b, r)
+
+  % solve_forward_from(n, L, b, i) solves the rows 0..i of L x = b
+  solve_forward_from_correct: LEMMA
+    FORALL (i: nat):
+      FORALL (n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n), r: nat):
+        i < n AND r <= i IMPLIES
+        rvec_dot(row(L, r), solve_forward_from(n, L, b, i)) = at(b, r)
+
+  solve_forward_correct: LEMMA
+    FORALL (n: posnat, L: nonsingular_lower_mat(n), b: rvecN(n)):
+      rmat_vec_mult(L, solve_forward(n)(L, b)) = b
+
+%-- Backward substitution -------------------------------------------------
+
+  % backward_sum(n, U, x, i, j) = sum(k = i+1 to j) U[i,k] * x[k]
+  backward_sum(n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), i: below(n), j: subrange(i, n-1)): RECURSIVE real =
+    IF j = i THEN 0
+    ELSE at(U, i, j) * at(x, j) + backward_sum(n, U, x, i, j-1)
+    ENDIF
+  MEASURE j - i
+
+  % x[i] = (b[i] - sum(j=i+1 to n-1) U[i,j]*x[j]) / U[i,i]
+  solve_backward_element(n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), x_partial: rvecN(n), i: below(n)): real =
+    IF i = n-1 THEN at(b, n-1) / at(U, n-1, n-1)
+    ELSE (at(b, i) - backward_sum(n, U, x_partial, i, n-1)) / at(U, i, i)
+    ENDIF
+
+  % Back substitution from row n-1 down to row i; the entries below i are 0
+  solve_backward_from(n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), i: upto(n)): RECURSIVE rvecN(n) =
+    IF i = n THEN
+      % Base case: x[n-1] = b[n-1] / U[n-1,n-1]
+      makevec(n, LAMBDA (k: below(n)): IF k = n-1 THEN at(b, n-1) / at(U, n-1, n-1) ELSE 0 ENDIF)
+    ELSE
+      % Recursive case: compute x[i..n-1] from x[i+1..n-1]
+      LET x_prev = solve_backward_from(n, U, b, i+1),
+          x_i = solve_backward_element(n, U, b, x_prev, i)
+      IN makevec(n, LAMBDA (k: below(n)): IF k >= i THEN
+                                              IF k = i THEN x_i ELSE at(x_prev, k) ENDIF
+                                           ELSE 0 ENDIF)
+    ENDIF
+  MEASURE n - i
+
+  % Backward substitution: the solution of U x = b
+  solve_backward(n: posnat)(U: nonsingular_upper_mat(n), b: rvecN(n)): rvecN(n) =
+    solve_backward_from(n, U, b, 0)
+
+%-- Correctness of backward substitution ----------------------------------
+
+  backward_sum_step: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), i: below(n), j: below(n)):
+      j > i AND j < n
+      IMPLIES
+      backward_sum(n, U, x, i, j) = at(U, i, j) * at(x, j) + backward_sum(n, U, x, i, j - 1)
+
+  % backward_sum(n, U, x, i, j) depends only on the entries x[k], i < k <= j
+  backward_sum_extensional: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), y: rvecN(n), i: below(n)):
+        i <= j AND j < n AND (FORALL (k: below(n)): i < k AND k <= j IMPLIES at(x, k) = at(y, k))
+        IMPLIES
+        backward_sum(n, U, x, i, j) = backward_sum(n, U, y, i, j)
+
+  % The entries of row r of U left of the diagonal are 0
+  init_rvec_dot_row_prefix_zero: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), r: below(n), m: nat):
+      m <= r IMPLIES init_rvec_dot(row(U, r), x, m) = 0
+
+  rvec_dot_row_backward_correspondence: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), r: below(n)):
+        r <= j AND j < n
+        IMPLIES
+        init_rvec_dot(row(U, r), x, j + 1) = at(U, r, r) * at(x, r) + backward_sum(n, U, x, r, j)
+
+  % Row r of U x: the diagonal term plus backward_sum
+  rvec_dot_row_upper_triangular_split: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), r: below(n)):
+      rvec_dot(row(U, r), x) = at(U, r, r) * at(x, r) + backward_sum(n, U, x, r, n - 1)
+
+  % The step that computes x[i] solves row i
+  solve_backward_step_diag: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), i: below(n)):
+      rvec_dot(row(U, i), solve_backward_from(n, U, b, i)) = at(b, i)
+
+  % The rows r > i stay solved by the step that computes x[i]
+  solve_backward_step_carry: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), i: below(n), r: below(n)):
+      r > i AND
+      rvec_dot(row(U, r), solve_backward_from(n, U, b, i + 1)) = at(b, r)
+      IMPLIES
+      rvec_dot(row(U, r), solve_backward_from(n, U, b, i)) = at(b, r)
+
+  % solve_backward_from(n, U, b, n - k) solves the rows n-k..n-1 of U x = b
+  solve_backward_from_correct: LEMMA
+    FORALL (k: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), r: below(n)):
+        k <= n AND r + k >= n IMPLIES
+        rvec_dot(row(U, r), solve_backward_from(n, U, b, n - k)) = at(b, r)
+
+  solve_backward_correct: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n)):
+      rmat_vec_mult(U, solve_backward(n)(U, b)) = b
+
+%-- Entries of a column ---------------------------------------------------
+
+at_col: LEMMA
+    FORALL (A: mat, j: below(ncols(A)), k: below(nrows(A))):
+      at(col(A, j), k) = at(A, k, j)
+
+%________________________________________________________
+% "Its chief attribute is clearness; it has no marks to express
+%  confused notions."
+%                                              - Joseph Fourier
+
+  % ~The End~ %
+END triangular_solve

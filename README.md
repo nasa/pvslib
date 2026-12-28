@@ -18,7 +18,7 @@ the final stable release for [PVS 7.1](http://pvs.csl.sri.com/).
 
 # Libraries
 
-Currently, NASALib consists of 63 top-level libraries, containing about 41K proven formulas in total.
+Currently, NASALib consists of 63 top-level libraries, containing about 51K proven formulas in total.
 
 | Library  | Description | 
 | --- | --- | 
@@ -51,7 +51,7 @@ Currently, NASALib consists of 63 top-level libraries, containing about 41K prov
 | [line_segments](./line_segments/README.md) | 2-dimensional line segments |
 | [lnexp](./lnexp/README.md) |  Logarithm, exponential and hyperbolic functions. & Foundational definitions of logarithm, exponential and hyperbolic functions |
 | [LTL](./LTL/README.md) | Linear Temporal Logic |
-| [matrices](./matrices/README.md) | Executable specification of MxN matrices. This library includes computation of inverse and basic matrix operations such as addition and multiplication |
+| [matrices](./matrices/README.md) | Executable specification of MxN matrices. This library includes computation of inverse and basic matrix operations such as addition and multiplication. Sublibraries: [generic_matrices](./matrices/generic_matrices/README.md) (matrices over a generic type) and [matrix_decompositions](./matrices/matrix_decompositions/README.md) (LU, QR, LDL^T, Cholesky and SVD, the convergence of the one-sided Jacobi SVD method, least squares and the pseudo-inverse) |
 | [measure_integration](./measure_integration/README.md) | Sigma algebras, measures, Fubini-Tonelli Lemmas |
 | [MetiTarski](./MetiTarski/README.md) | Integration of MetiTarski, an automated theorem prover for real-valued functions |
 | [metric_space](./metric_space/README.md) | Domains with a distance metric, continuity and uniform continuity |
@@ -101,6 +101,7 @@ NASALib provides several proof producing strategies and oracles.
 |`cad`, `cad-qe` | Deciding first-order formulas over the reals in any number of variables, and eliminating their quantifiers, by cylindrical algebraic decomposition | `cad@pvs_cad` | [cad](./cad/README.md)|
 |`interval`, `numerical` | Reasoning about real-valued expression using interval arithmetic | `interval_arith@strategies` | [Interval](https://shemesh.larc.nasa.gov/fm/pvs/Interval/)|
 |`era_numerical` | Evaluation of real-valued expressions using exact real arithmetic | `exact_real_arith@strategies` | [examples](https://github.com/nasa/pvslib/blob/master/exact_real_arith/examples/era_examples.pvs) |
+|`grind-vecmat`, `vecmat-close` | Simplification and closing of goals about real vectors and matrices: dimension side conditions, bilinearity, transposes, inverses, and standard form of sums | `matrix_decompositions@top` | [matrix_decompositions](./matrices/matrix_decompositions/README.md)|
 |`riemann` | Numerical integration | `Riemann@strategies` | [examples](https://github.com/nasa/pvslib/blob/master/Riemann/examples/riemann_examples.pvs) |
 |`simplify-nth` | Simplification of expressions of the form `nth((:a0,...,an:),k)` to `ak` when `k <=n`| | |
 |`sturm`| Reasoning about univariate polynomial relations over a real interval | `Sturm@strategies` | [Sturm](https://shemesh.larc.nasa.gov/fm/pvs/Sturm/)|
@@ -255,6 +256,7 @@ NASALib has grown over the years thanks to the contribution of several people, a
 * Ricky Butler, NASA (retired), USA
 * [Silvie Boldo](https://www.lri.fr/~sboldo), INRIA, France
 * [Sam Owre](http://www.csl.sri.com/users/owre), SRI, USA
+* Sydney Miller, Salisbury University, USA
 * [Thaynara Arielly de Lima](https://thaynaradelima.github.io), Federal University of Goiás, Brazil
 * Thiago Mendonça Ferreira Ramos, University of Brasilia, Brazil
 * Thomas Norris

@@ -1,0 +1,97 @@
+jacobi_v_accumulate[n: posnat]: THEORY  % Dobry den
+%-------------------------------------------------------------------------
+% The product V(k) = V_iterate_colcyclic(A, k) of the rotation matrices of
+% k column-cyclic sweeps (jacobi_sweep), built by the same recursion as
+% the sweeps.  The k-th iterate is A V(k), V(k) V(k)^T = I, and
+% A = jacobi_iterate_colcyclic(A, k) V(k)^T for every k.
+%   Main results: V_iterate_colcyclic_invariant, svd_approx_reconstruction
+%   Proof:        jacobi_rotate_as_mult at each rotation, and associativity.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/27/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_sweep
+IMPORTING jacobi_rotate_as_mult
+IMPORTING rmat_mult_assoc
+IMPORTING svd_existence
+
+%-- Column j against the earlier columns ----------------------------------
+
+V_sweep_col(A: rmat | ncols(A) = n)(j: below(n))(i: {ii: nat | ii <= j}):
+    RECURSIVE {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    IF i >= j THEN identity_matrix(n)
+    ELSE rmat_mult(jacobi_rotation_matrix(A, i, j), V_sweep_col(jacobi_rotate(A, i, j))(j)(i + 1))
+    ENDIF
+  MEASURE j - i
+
+V_sweep_col_invariant: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: below(n), i: {ii: nat | ii <= j}):
+      jacobi_sweep_col(A)(j)(i) = rmat_mult(A, V_sweep_col(A)(j)(i))
+
+V_sweep_col_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: below(n), i: {ii: nat | ii <= j}):
+      is_orthogonal?(V_sweep_col(A)(j)(i))
+
+%-- Columns j to n-1 ------------------------------------------------------
+
+V_sweep_cols_colcyclic(A: rmat | ncols(A) = n)(j: {jj: nat | jj <= n}):
+    RECURSIVE {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    IF j >= n THEN identity_matrix(n)
+    ELSE rmat_mult(V_sweep_col(A)(j)(0), V_sweep_cols_colcyclic(jacobi_sweep_col(A)(j)(0))(j + 1))
+    ENDIF
+  MEASURE n - j
+
+V_sweep_cols_colcyclic_invariant: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: {jj: nat | jj <= n}):
+      jacobi_sweep_cols_colcyclic(A)(j) = rmat_mult(A, V_sweep_cols_colcyclic(A)(j))
+
+V_sweep_cols_colcyclic_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: {jj: nat | jj <= n}):
+      is_orthogonal?(V_sweep_cols_colcyclic(A)(j))
+
+%-- One sweep -------------------------------------------------------------
+
+V_sweep_colcyclic(A: rmat | ncols(A) = n): {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    V_sweep_cols_colcyclic(A)(0)
+
+V_sweep_colcyclic_invariant: LEMMA
+    FORALL (A: rmat | ncols(A) = n):
+      jacobi_sweep_colcyclic(A) = rmat_mult(A, V_sweep_colcyclic(A))
+
+V_sweep_colcyclic_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n): is_orthogonal?(V_sweep_colcyclic(A))
+
+%-- Iterated sweeps -------------------------------------------------------
+
+V_iterate_colcyclic(A: rmat | ncols(A) = n, k: nat):
+    RECURSIVE {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    IF k = 0 THEN identity_matrix(n)
+    ELSE rmat_mult(V_iterate_colcyclic(A, k - 1), V_sweep_colcyclic(jacobi_iterate_colcyclic(A, k - 1)))
+    ENDIF
+  MEASURE k
+
+V_iterate_colcyclic_invariant: LEMMA
+    FORALL (A: rmat | ncols(A) = n, k: nat):
+      jacobi_iterate_colcyclic(A, k) = rmat_mult(A, V_iterate_colcyclic(A, k))
+
+V_iterate_colcyclic_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n, k: nat): is_orthogonal?(V_iterate_colcyclic(A, k))
+
+%-- Reconstruction --------------------------------------------------------
+
+svd_approx_reconstruction: LEMMA
+    FORALL (A: rmat | ncols(A) = n, k: nat):
+      A = rmat_mult(jacobi_iterate_colcyclic(A, k), rmat_transpose(V_iterate_colcyclic(A, k)))
+
+%________________________________________________________
+% "Again and again the imaginary plan on which one attempts to build
+%  up that order breaks down and then we must try another."
+%                                                  - Max Planck
+
+  % ~The End~ %
+  END jacobi_v_accumulate

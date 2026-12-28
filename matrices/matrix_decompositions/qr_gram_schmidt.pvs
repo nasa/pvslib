@@ -1,0 +1,277 @@
+qr_gram_schmidt: THEORY  % Howdy
+%-------------------------------------------------------------------------
+% Thin QR decomposition of an m x n matrix A, m >= n, by classical
+% Gram-Schmidt: column q_j of Q is column a_j of A minus its projection on
+% q_0, ..., q_{j-1}, normalized; R is upper triangular with the norms of
+% these residuals on the diagonal and R(i, j) = q_i . a_j above it. When
+% no residual is zero (gs_well_defined?), A = Q R and Q^T Q = I.
+%   Main results: qr_reconstruction, Q_orthonormal,
+%                 qr_gram_schmidt_equivalence
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/21/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_mult_assoc
+IMPORTING rmat_vec_mult_assoc
+IMPORTING rmat_constructors
+IMPORTING rmat_col_lincomb
+IMPORTING rvec_span_def
+
+%-- Helpers ---------------------------------------------------------------
+
+rvec_norm_pos_strict: LEMMA
+    FORALL (n: posnat, v: vecN(n)): v /= zero_vecN(n) IMPLIES rvec_norm(v) /= 0
+
+real_recip_cancel: LEMMA
+    FORALL (c: real): c /= 0 IMPLIES c * (1 / c) = 1
+
+%-- Replacing a column ----------------------------------------------------
+
+% Column j of M replaced by w (entries of w beyond its length read as 0)
+qr_update_col(M: rmat, j: nat, w: rvec): rmat =
+    makematrix(nrows(M), ncols(M),
+      LAMBDA (r: below(nrows(M)))(c: below(ncols(M))):
+        IF c = j THEN (IF r < length(w) THEN at(w, r) ELSE 0 ENDIF) ELSE at(M, r, c) ENDIF)
+
+at_qr_update_col_same: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c = j AND r < length(w) IMPLIES at(qr_update_col(M, j, w), r, c) = at(w, r)
+
+at_qr_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c /= j IMPLIES at(qr_update_col(M, j, w), r, c) = at(M, r, c)
+
+nrows_qr_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): nrows(qr_update_col(M, j, w)) = nrows(M)
+
+ncols_qr_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): ncols(qr_update_col(M, j, w)) = ncols(M)
+
+col_qr_update_col_same: LEMMA
+    FORALL (M: rmat, j: below(ncols(M)), w: vecN(nrows(M))): col(qr_update_col(M, j, w), j) = w
+
+col_qr_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, c: below(ncols(M))):
+      c /= j IMPLIES col(qr_update_col(M, j, w), c) = col(M, c)
+
+%-- Gram-Schmidt ----------------------------------------------------------
+
+% The projection sum_{k<r} (q_k . w) q_k of w on the first r columns q_k
+% of Q (columns k >= ncols(Q) are skipped)
+gs_proj_sum(m: posnat)(Q: rmat, w: vecN(m), r: nat): RECURSIVE vecN(m) =
+    IF r = 0 THEN zero_vecN(m)
+    ELSIF r - 1 >= ncols(Q) OR nrows(Q) /= m THEN gs_proj_sum(m)(Q, w, r - 1)
+    ELSE rvec_add(gs_proj_sum(m)(Q, w, r - 1), rvec_scale(rvec_dot(col(Q, r - 1), w), col(Q, r - 1)))
+    ENDIF
+  MEASURE r
+
+gs_proj_sum_step: LEMMA
+    FORALL (m: posnat, Q: rmat, w: vecN(m), r: nat):
+      r < ncols(Q) AND nrows(Q) = m IMPLIES
+      gs_proj_sum(m)(Q, w, r + 1) =
+        rvec_add(gs_proj_sum(m)(Q, w, r), rvec_scale(rvec_dot(col(Q, r), w), col(Q, r)))
+
+% gs_build(A)(j): columns 0..j-1 are the Gram-Schmidt columns and the
+% others are zero; a zero residual gives a zero column, so it is total
+gs_build(m: posnat, n: posnat | m >= n)(A: rmat | nrows(A) = m AND ncols(A) = n)(j: upto(n)): RECURSIVE rmat =
+    IF j = 0 THEN zeros_mat(m, n)
+    ELSE LET Qprev = gs_build(m, n)(A)(j - 1),
+             raw = rvec_sub(col(A, j - 1), gs_proj_sum(m)(Qprev, col(A, j - 1), j - 1)),
+             qcol = (IF raw = zero_vecN(m) THEN zero_vecN(m) ELSE rvec_scale(1 / rvec_norm(raw), raw) ENDIF)
+         IN qr_update_col(Qprev, j - 1, qcol)
+    ENDIF
+  MEASURE j
+
+nrows_ncols_gs_build: LEMMA
+    FORALL (j: nat):
+      FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+        j <= n IMPLIES nrows(gs_build(m, n)(A)(j)) = m AND ncols(gs_build(m, n)(A)(j)) = n
+
+% The residual of column j of A, and the hypothesis that no residual is
+% zero (implied by linearly independent columns, see
+% qr_linear_independence)
+gs_raw_col(m: posnat, n: posnat | m >= n)(A: rmat | nrows(A) = m AND ncols(A) = n)(j: below(n)): vecN(m) =
+    rvec_sub(col(A, j), gs_proj_sum(m)(gs_build(m, n)(A)(j), col(A, j), j))
+
+gs_well_defined?(m: posnat, n: posnat | m >= n)(A: rmat | nrows(A) = m AND ncols(A) = n): bool =
+    FORALL (j: below(n)): gs_raw_col(m, n)(A)(j) /= zero_vecN(m)
+
+% Unfolds gs_raw_col by one level
+gs_raw_col_def: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n)):
+      gs_raw_col(m, n)(A)(j) = rvec_sub(col(A, j), gs_proj_sum(m)(gs_build(m, n)(A)(j), col(A, j), j))
+
+% One step of gs_build in terms of gs_raw_col
+gs_build_step: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n)):
+      gs_build(m, n)(A)(j + 1) =
+        qr_update_col(gs_build(m, n)(A)(j), j,
+          (IF gs_raw_col(m, n)(A)(j) = zero_vecN(m) THEN zero_vecN(m)
+           ELSE rvec_scale(1 / rvec_norm(gs_raw_col(m, n)(A)(j)), gs_raw_col(m, n)(A)(j))
+           ENDIF))
+
+col_gs_build_step_preserved: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n), c: below(n)):
+      c /= j IMPLIES col(gs_build(m, n)(A)(j + 1), c) = col(gs_build(m, n)(A)(j), c)
+
+% Column c does not change after step c + 1; first stated with
+% j = c + 1 + k and proved by induction on k
+col_gs_build_stable_by_gap: LEMMA
+    FORALL (k: nat):
+      FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, c: below(n)):
+        c + 1 + k <= n IMPLIES col(gs_build(m, n)(A)(c + 1 + k), c) = col(gs_build(m, n)(A)(c + 1), c)
+
+col_gs_build_stable: LEMMA
+    FORALL (j: nat):
+      FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, c: below(n)):
+        c < j AND j <= n IMPLIES col(gs_build(m, n)(A)(j), c) = col(gs_build(m, n)(A)(c + 1), c)
+
+%-- The factors Q and R ---------------------------------------------------
+
+Q(m: posnat, n: posnat | m >= n)(A: rmat | nrows(A) = m AND ncols(A) = n): rmat = gs_build(m, n)(A)(n)
+
+nrows_ncols_Q: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      nrows(Q(m, n)(A)) = m AND ncols(Q(m, n)(A)) = n
+
+col_Q_is_col_gs_build_first_set: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, c: below(n)):
+      col(Q(m, n)(A), c) = col(gs_build(m, n)(A)(c + 1), c)
+
+R(m: posnat, n: posnat | m >= n)(A: rmat | nrows(A) = m AND ncols(A) = n): rmat =
+    makematrix(n, n,
+      LAMBDA (i: below(n))(j: below(n)):
+        IF i > j THEN 0
+        ELSIF i = j THEN rvec_norm(gs_raw_col(m, n)(A)(j))
+        ELSE rvec_dot(col(Q(m, n)(A), i), col(A, j))
+        ENDIF)
+
+R_is_upper_triangular: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      is_upper_triangular?(R(m, n)(A))
+
+nrows_ncols_R: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      nrows(R(m, n)(A)) = n AND ncols(R(m, n)(A)) = n
+
+col_R_zero_tail: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n), k: below(n)):
+      j < k IMPLIES at(col(R(m, n)(A), j), k) = 0
+
+col_R_diag_is_norm: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n)):
+      at(col(R(m, n)(A), j), j) = rvec_norm(gs_raw_col(m, n)(A)(j))
+
+% Column c of Q is the normalized residual (the Gram-Schmidt formula)
+qr_gram_schmidt_equivalence: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, c: below(n)):
+      gs_well_defined?(m, n)(A) IMPLIES
+      col(Q(m, n)(A), c) = rvec_scale(1 / rvec_norm(gs_raw_col(m, n)(A)(c)), gs_raw_col(m, n)(A)(c))
+
+gs_raw_col_eq_scaled_Q_col: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n)):
+      gs_well_defined?(m, n)(A) IMPLIES
+      gs_raw_col(m, n)(A)(j) = rvec_scale(rvec_norm(gs_raw_col(m, n)(A)(j)), col(Q(m, n)(A), j))
+
+%-- A = Q R ---------------------------------------------------------------
+
+% The projection sum in residual j is sum_{k<j} R(k, j) q_k, and
+% R(k, j) = 0 for k > j, so column j of A is Q times column j of R.
+
+% gs_proj_sum after r steps depends only on the first r columns
+gs_proj_sum_col_agreement: LEMMA
+    FORALL (r: nat):
+      FORALL (m: posnat, M1: rmat | nrows(M1) = m, M2: rmat | nrows(M2) = m, w: vecN(m)):
+        (FORALL (k: below(r)): k < ncols(M1) AND k < ncols(M2) AND col(M1, k) = col(M2, k))
+        IMPLIES gs_proj_sum(m)(M1, w, r) = gs_proj_sum(m)(M2, w, r)
+
+% gs_proj_sum is col_lincomb with the weights v_k = q_k . w
+gs_proj_sum_col_lincomb_correspondence: LEMMA
+    FORALL (r: nat):
+      FORALL (m: posnat, Q1: rmat | nrows(Q1) = m, w: vecN(m), v: rvec | length(v) = ncols(Q1)):
+        r <= ncols(Q1) AND (FORALL (k: below(r)): k < ncols(Q1) AND at(v, k) = rvec_dot(col(Q1, k), w))
+        IMPLIES gs_proj_sum(m)(Q1, w, r) = col_lincomb(Q1, v, r)
+
+% Zero weights from r1 on do not change col_lincomb; first stated with
+% r2 = r1 + g and proved by induction on g
+col_lincomb_zero_tail_by_gap: LEMMA
+    FORALL (g: nat):
+      FORALL (M: rmat, v: rvec | length(v) = ncols(M), r1: nat):
+        r1 + g <= ncols(M) AND (FORALL (k: nat): r1 <= k AND k < r1 + g IMPLIES at(v, k) = 0)
+        IMPLIES col_lincomb(M, v, r1 + g) = col_lincomb(M, v, r1)
+
+col_lincomb_zero_tail: LEMMA
+    FORALL (r2: nat):
+      FORALL (M: rmat, v: rvec | length(v) = ncols(M), r1: nat):
+        r1 <= r2 AND r2 <= ncols(M) AND (FORALL (k: nat): r1 <= k AND k < r2 IMPLIES at(v, k) = 0)
+        IMPLIES col_lincomb(M, v, r2) = col_lincomb(M, v, r1)
+
+col_R_entry_is_proj_weight: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n), k: below(n)):
+      k < j IMPLIES at(col(R(m, n)(A), j), k) = rvec_dot(col(Q(m, n)(A), k), col(A, j))
+
+qr_reconstruction_col: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, j: below(n)):
+      gs_well_defined?(m, n)(A) IMPLIES
+      col(A, j) = col(rmat_mult(Q(m, n)(A), R(m, n)(A)), j)
+
+qr_reconstruction: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      gs_well_defined?(m, n)(A) IMPLIES
+      A = rmat_mult(Q(m, n)(A), R(m, n)(A))
+
+%-- Q^T Q = I -------------------------------------------------------------
+
+% By strong induction on the column index J: for orthonormal q_0, ...,
+% q_{J-1} and i < J, q_i . (a_J - sum_{k<J} (q_k . a_J) q_k) = 0.
+
+col_lincomb_dot_future_zero: LEMMA
+    FORALL (r: nat):
+      FORALL (Q: rmat, v: rvec | length(v) = ncols(Q), i: below(ncols(Q))):
+        r <= i AND r <= ncols(Q) AND
+        (FORALL (k1, k2: below(i + 1)): rvec_dot(col(Q, k1), col(Q, k2)) = (IF k1 = k2 THEN 1 ELSE 0 ENDIF))
+        IMPLIES rvec_dot(col(Q, i), col_lincomb(Q, v, r)) = 0
+
+col_lincomb_dot_pick_strict: LEMMA
+    FORALL (r: nat):
+      FORALL (Q: rmat, v: rvec | length(v) = ncols(Q), i: below(r)):
+        r <= ncols(Q) AND
+        (FORALL (k1, k2: below(r)): rvec_dot(col(Q, k1), col(Q, k2)) = (IF k1 = k2 THEN 1 ELSE 0 ENDIF))
+        IMPLIES rvec_dot(col(Q, i), col_lincomb(Q, v, r)) = at(v, i)
+
+rvec_norm_sq: LEMMA
+    FORALL (v: rvec): rvec_norm(v) * rvec_norm(v) = rvec_dot(v, v)
+
+Q_new_col_dot: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, J: below(n)):
+      gs_well_defined?(m, n)(A) AND
+      (FORALL (k1, k2: below(J)): rvec_dot(col(Q(m, n)(A), k1), col(Q(m, n)(A), k2)) = (IF k1 = k2 THEN 1 ELSE 0 ENDIF))
+      IMPLIES
+      FORALL (i: below(J + 1)): rvec_dot(col(Q(m, n)(A), i), col(Q(m, n)(A), J)) = (IF i = J THEN 1 ELSE 0 ENDIF)
+
+% By induction on j, for every j2 <= j (a strong induction)
+Q_orthonormal_upto: LEMMA
+    FORALL (j: nat):
+      FORALL (j2: nat | j2 <= j):
+        FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+          gs_well_defined?(m, n)(A) AND j2 < n IMPLIES
+          FORALL (i: below(j2 + 1)): rvec_dot(col(Q(m, n)(A), i), col(Q(m, n)(A), j2)) = (IF i = j2 THEN 1 ELSE 0 ENDIF)
+
+Q_orthonormal: LEMMA
+    FORALL (m: posnat, n: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n, i, j: below(n)):
+      gs_well_defined?(m, n)(A) IMPLIES
+      rvec_dot(col(Q(m, n)(A), i), col(Q(m, n)(A), j)) = (IF i = j THEN 1 ELSE 0 ENDIF)
+
+%________________________________________________________
+% "I think that it is a relatively good approximation to truth —
+%  which is much too complicated to allow anything but approximations
+%  — that mathematical ideas originate in empirics."
+%                                            - John von Neumann
+
+  % ~The End~ %
+END qr_gram_schmidt

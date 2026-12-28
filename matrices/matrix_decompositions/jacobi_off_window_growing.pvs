@@ -1,0 +1,111 @@
+jacobi_off_window_growing[n: posnat]: THEORY  % Hola
+%-------------------------------------------------------------------------
+% One step of the window-growing induction for the column-cyclic Jacobi
+% sweep. Let B be the matrix when column q+1 starts, pre_r the matrix just
+% before pivot (p,q+1) and s_state = jacobi_rotate(pre_r, p, q+1). If the
+% window measures S_pq(B) and S_(p+1)(q+1)(s_state) and the squared pivot
+% entry of pre_r are below epsilon, then S_p(q+1)(pre_r) < (4+32n) epsilon.
+%   Main result: jacobi_window_growth_step (Forsythe and Henrici, Lemma 4)
+%   Proof:       S_p(q+1) = S_pq + 2 sum of the new cross entries
+%                (window_off_diag_frob_grow_by_one); each is < 16 epsilon.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/26/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_off_window[n]
+IMPORTING jacobi_rotation_bounds
+IMPORTING jacobi_off_cols_squeeze[n]
+
+%-- Real-number facts -----------------------------------------------------
+
+sq_diff_bound: LEMMA
+    FORALL (a, b: real): sq(a - b) <= 2 * sq(a) + 2 * sq(b)
+
+sq_monotone: LEMMA
+    FORALL (sqm_lo, sqm_hi: nnreal): sqm_lo <= sqm_hi IMPLIES sq(sqm_lo) <= sq(sqm_hi)
+
+% A cross entry g2 that is small after a rotation with c >= 1/sqrt(2)
+% was small before it, given that g1 was small before.
+window_growth_bootstrap: LEMMA
+    FORALL (c, s, g1, g2, k: real | k > 0):
+      c * c + s * s = 1 AND c >= 1 / sqrt(2) AND abs(s) <= 1 AND
+      sq(g1) < k AND sq(s * g1 + c * g2) < k
+      IMPLIES
+      sq(g2) < 16 * k
+
+%-- Windows and partial processing of a column ----------------------------
+
+window_off_diag_frob_base_case: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n) | p + 1 < n):
+      window_off_diag_frob(A)(p, p + 1) = 2 * sq(rvec_dot(col(A, p), col(A, p + 1)))
+
+jacobi_sweep_col_upto_shift: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: nat, i: nat, i0: nat
+            | j < n AND i <= i0 AND i0 < j):
+      jacobi_sweep_col_upto(A)(j)(i)(i0 + 1) =
+        jacobi_rotate(jacobi_sweep_col_upto(A)(j)(i)(i0), i0, j)
+
+% Rotations with both indices in [p,q] do not increase S_pq.
+window_off_diag_frob_col_upto_internal_le: LEMMA
+    FORALL (A: rmat | ncols(A) = n, q: below(n), p: nat, i: nat, i0: nat
+            | p <= i AND i <= i0 AND i0 <= q):
+      window_off_diag_frob(jacobi_sweep_col_upto(A)(q)(i)(i0))(p, q) <=
+        window_off_diag_frob(A)(p, q)
+
+% Rotations with both indices outside [p,q] leave S_pq unchanged.
+window_off_diag_frob_col_upto_external_unchanged: LEMMA
+    FORALL (A: rmat | ncols(A) = n, q2: below(n), p: nat, q: nat, i: nat, i0: nat
+            | q < q2 AND p <= q AND i <= i0 AND i0 <= p):
+      window_off_diag_frob(jacobi_sweep_col_upto(A)(q2)(i)(i0))(p, q) =
+        window_off_diag_frob(A)(p, q)
+
+jacobi_sweep_col_upto_compose: LEMMA
+    FORALL (A: rmat | ncols(A) = n, j: below(n), i: nat, i1: nat, i2: nat
+            | i <= i1 AND i1 <= i2 AND i2 <= j):
+      jacobi_sweep_col_upto(jacobi_sweep_col_upto(A)(j)(i)(i1))(j)(i1)(i2) =
+        jacobi_sweep_col_upto(A)(j)(i)(i2)
+
+window_off_diag_frob_grow_by_one: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p <= q AND q + 1 < n):
+      window_off_diag_frob(A)(p, q + 1) =
+        window_off_diag_frob(A)(p, q) +
+        2 * sigma(p, q, (LAMBDA (l: below(n)): sq(rvec_dot(col(A, l), col(A, q + 1)))))
+
+%-- Growth step -----------------------------------------------------------
+
+% One new cross entry (l, q+1), p < l <= q, via window_growth_bootstrap.
+jacobi_window_growth_step_new_entry_bound: LEMMA
+    FORALL (B: rmat | ncols(B) = n, p: below(n), q: below(n), epsilon: posreal,
+            l: below(n)
+            | p < q AND q + 1 < n AND p + 1 <= l AND l <= q):
+      LET pre_r = jacobi_sweep_col_upto(B)(q + 1)(0)(p),
+          s_state = jacobi_rotate(pre_r, p, q + 1)
+      IN window_off_diag_frob(B)(p, q) < epsilon AND
+         window_off_diag_frob(s_state)(p + 1, q + 1) < epsilon
+         IMPLIES
+         sq(rvec_dot(col(pre_r, l), col(pre_r, q + 1))) < 16 * epsilon
+
+jacobi_window_growth_step: LEMMA
+    FORALL (B: rmat | ncols(B) = n, p: below(n), q: below(n), epsilon: posreal
+            | p < q AND q + 1 < n):
+      LET pre_r = jacobi_sweep_col_upto(B)(q + 1)(0)(p),
+          s_state = jacobi_rotate(pre_r, p, q + 1)
+      IN window_off_diag_frob(B)(p, q) < epsilon AND
+         window_off_diag_frob(s_state)(p + 1, q + 1) < epsilon AND
+         sq(rvec_dot(col(pre_r, p), col(pre_r, q + 1))) < epsilon
+         IMPLIES
+         window_off_diag_frob(pre_r)(p, q + 1) < (4 + 32 * n) * epsilon
+
+%________________________________________________________
+% "Mathematical induction, that is, demonstration by recurrence, on
+%  the contrary, imposes itself necessarily, because it is only the
+%  affirmation of a property of the mind itself."
+%                                              - Henri Poincaré
+
+  % ~The End~ %
+END jacobi_off_window_growing

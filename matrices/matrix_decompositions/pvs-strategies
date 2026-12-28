@@ -1,0 +1,794 @@
+;;; -------------------------------------------------------------------------
+;;; pvs-strategies for matrix_decompositions: grind for vectors and
+;;; matrices.  Loaded automatically by PVS (and proveit) for every proof
+;;; run from this directory, alongside NASALib's own strategies.
+;;;
+;;; Modeled on pvslib/vectors/pvs-strategies (vect-distr / vect-distr-off:
+;;; a curated lemma list toggled on/off as standing auto-rewrites) and on
+;;; Field's grind-reals (a grind call with a bundle of rewrites attached).
+;;; Extrategies' with-fresh-labels keeps the asserts focused on the formula
+;;; being closed, and cond-match does the structure dispatch.
+;;;
+;;;   (vecmat-dims)         install the dimension lemmas (nrows/ncols/length
+;;;                         of transposes, products, sums, scalings, column
+;;;                         updates, rotations, identity) as auto-rewrites
+;;;   (vecmat-dims-off)     remove them again
+;;;   (vecmat-distr)        install the distributivity / bilinearity /
+;;;                         transpose / associativity / identity lemmas
+;;;   (vecmat-distr-off)    remove them again
+;;;   (dims-assert [fnums]) dimension lemmas + (assert FNUMS): closes the
+;;;                         "A`cols = rmat_mult(B, C)`rows"-shaped side goals
+;;;                         that every inst of a matrix lemma spawns
+;;;   (vecmat-inverse-facts) where the inverse theories are imported: add the
+;;;                         hypotheses that follow from each hypothesis X Y = I
+;;;                         and is_invertible?(M) (section "Inverses" below)
+;;;   (grind-vecmat ...)    vecmat-inverse-facts, then grind with the rule sets
+;;;                         installed (dimension, algebra and, where visible,
+;;;                         inverse lemmas) and the square-root-carrying /
+;;;                         decomposition definitions (jacobi_c, Q,
+;;;                         lu_decompose, matrix_inverse, ...) excluded from
+;;;                         expansion; accepts grind's options
+;;;   (vecmat-normalize)    standard form of the sums of matrices and vectors
+;;;                         in the goal and the hypotheses: terms sorted,
+;;;                         equal terms collected, zero terms dropped; each
+;;;                         change is proved as s = nf(s) (section below)
+;;;   (vecmat-close)        skolemize; dims-assert for a dimension equation;
+;;;                         the sums in the hypotheses to standard form; then
+;;;                         grind-vecmat and vecmat-normalize, repeated while
+;;;                         the standard form changes the sequent; eval-vecmat
+;;;                         on what is left
+;;;   (vecmat-close-once)   the earlier vecmat-close: grind-vecmat once, then
+;;;                         eval-vecmat
+;;;
+;;; Every lemma name is installed with (try (auto-rewrite NAME) (skip) (skip))
+;;; so a name that is not visible from the current theory is silently
+;;; skipped instead of aborting the strategy.  Commutativity lemmas are
+;;; deliberately NOT in any list (they loop as rewrites); the order of the
+;;; terms of a sum is fixed by vecmat-normalize instead.
+;;;
+;;; PVS strategy-writing idiom used throughout (the vect-distr pattern): the
+;;; step is BUILT with backquote inside a Lisp `let` and the let body is
+;;; the variable holding it -- a backquote form in body position is not
+;;; evaluated and yields "Ill-formed rule or strategy".
+;;; -------------------------------------------------------------------------
+
+(defparameter vecmat-dims-rewrite-rules
+  '("nrows_rmat_transpose" "ncols_rmat_transpose"
+    "nrows_rmat_mult" "ncols_rmat_mult"
+    "nrows_rmat_add" "ncols_rmat_add"
+    "nrows_rmat_scale" "ncols_rmat_scale"
+    "length_rmat_vec_mult"
+    "nrows_rmat_update_col" "ncols_rmat_update_col"
+    "nrows_jacobi_rotate" "ncols_jacobi_rotate"
+    "nrows_identity_matrix" "ncols_identity_matrix"
+    "col_rmat_transpose" "row_rmat_transpose"
+    ;; decomposition-specific dimension facts (skipped where not visible)
+    "nrows_ncols_gs_build" "nrows_ncols_Q" "nrows_ncols_R"
+    "nrows_ncols_ldl_build" "nrows_L" "ncols_L" "nrows_chol_L" "ncols_chol_L"
+    "nrows_jacobi_sweep_col" "nrows_jacobi_sweep_cols_colcyclic"
+    "nrows_jacobi_sweep_colcyclic" "nrows_jacobi_iterate_colcyclic"
+    ;; the inverse function (rmat_inverse)
+    "nrows_rmat_inv" "ncols_rmat_inv"))
+
+(defparameter vecmat-distr-rewrite-rules
+  '("rvec_dot_distributive_right" "rvec_dot_add_distributive_left"
+    "rvec_dot_scale_left" "rvec_dot_scale_right"
+    "rvec_scale_distributive" "rvec_scale_associative"
+    "rvec_dot_zero" "rvec_sub_zero" "zero_vec_sub"
+    "rmat_scale_associative"
+    "rmat_transpose_of_mult" "rmat_transpose_of_scale"
+    "rmat_transpose_involutive" "rmat_transpose_of_add"
+    "rmat_mult_add_distrib_left" "rmat_mult_add_distrib_right"
+    "rmat_mult_scale_left" "rmat_mult_scale_right"
+    "rmat_vec_mult_scale" "rmat_vec_mult_identity" "rmat_vec_mult_zero"
+    "rmat_mult_identity_right" "rmat_mult_identity_left"
+    "rmat_vec_mult_assoc" "rmat_mult_assoc" "col_rmat_mult"
+    "rmat_vec_mult_add_scale" "rvec_dot_add_distributive_right"))
+
+
+;;; Definitions grind must never unfold on its own: they carry square roots
+;;; (jacobi_c/s/t) or a whole recursive decomposition.
+(defparameter vecmat-default-exclude
+  '("jacobi_c" "jacobi_s" "jacobi_t" "Q" "R" "gs_build" "gs_raw_col"
+    "lu_decompose" "matrix_inverse" "chol_L" "L" "D" "ldl_build"
+    ;; the Jacobi recursions and their accumulated factors (symbolic k)
+    "jacobi_rotate" "jacobi_rotation_matrix" "jacobi_sweep_col"
+    "jacobi_sweep_cols_colcyclic" "jacobi_sweep_colcyclic"
+    "jacobi_iterate_colcyclic" "V_sweep_col" "V_sweep_cols_colcyclic"
+    "V_sweep_colcyclic" "V_iterate_colcyclic" "svd_approx_U" "svd_approx_S"
+    "svd_approx_U_rect"))
+
+;;; The basic vector/matrix OPERATIONS.  In algebraic mode (grind-vecmat)
+;;; these stay opaque so the distributivity/transpose/associativity lemmas
+;;; can act on them and assert can close the goal by congruence; only the
+;;; wrapper predicates and definitions around them (is_symmetric?,
+;;; gram_matrix, residual, moore_penrose?, ...) get expanded.  In
+;;; evaluation mode (eval-vecmat) they ARE expanded, entry by entry.
+(defparameter vecmat-ops-exclude
+  '("rmat_mult" "rmat_transpose" "rmat_add" "rmat_scale" "rmat_vec_mult"
+    "rvec_dot" "init_rvec_dot" "rvec_add" "rvec_sub" "rvec_scale" "rvec_norm"
+    "col" "row" "makematrix" "makevec" "identity_matrix" "zero_vecN"
+    "zeros_mat" "ones_mat" "diag_mat" "rmat_update_col" "sigma"))
+
+;; A lemma name that does not resolve in the current theory makes
+;; auto-rewrite signal a type error, which aborts the whole enclosing
+;; strategy (try does not catch it). So the rule lists are filtered for
+;; visibility first: the type error is caught via *type-error-catch*, and
+;; *typechecking-actual* is bound so the probe leaves no strategy-error
+;; message behind.
+(defun vecmat-visible-uncached? (name)
+  (let ((*type-error-catch* 'vecmat-visible-catch)
+        (*typechecking-actual* t))
+    (multiple-value-bind (val msg)
+        (catch 'vecmat-visible-catch
+          (let ((rw (pc-parse name 'rewrite-name-or-fnum)))
+            (typecheck rw)
+            (and (resolutions rw) t)))
+      (declare (ignore msg))
+      (and val t))))
+
+;; The answer depends on the current theory and on the position of the
+;; current declaration in it (a lemma declared later in the same theory is
+;; not visible yet), so it is cached per theory, declaration and name.
+(defvar *vecmat-visible-cache* (make-hash-table :test #'equal))
+
+(defun vecmat-visible? (name)
+  (let* ((th (ignore-errors (current-theory)))
+         (decl (ignore-errors (declaration *current-context*)))
+         (key (list (and th (format nil "~a" (id th)))
+                    (and decl (format nil "~a" (id decl)))
+                    name)))
+    (multiple-value-bind (v found) (gethash key *vecmat-visible-cache*)
+      (if found v
+        (setf (gethash key *vecmat-visible-cache*) (vecmat-visible-uncached? name))))))
+
+(defun vecmat-visible-rules (rules)
+  (remove-if-not #'vecmat-visible? rules))
+
+(defun vecmat-install-steps (rules)
+  (mapcar #'(lambda (r) `(try (auto-rewrite ,r) (skip) (skip)))
+          (vecmat-visible-rules rules)))
+
+(defun vecmat-remove-steps (rules)
+  (mapcar #'(lambda (r) `(try (stop-rewrite ,r) (skip) (skip)))
+          (vecmat-visible-rules rules)))
+
+;;; -------------------------------------------------------------------------
+;;; Inverses and cancellation (theories square_inverse_two_sided,
+;;; rmat_mult_cancel, rmat_inverse).  Active only where those theories are
+;;; visible.
+;;;
+;;; Products are associated to the right, so a pair X Y with X Y = I occurs
+;;; as X (Y Z), X (Y z) or A (X Y); the three cancellation lemmas rewrite
+;;; these when the decision procedures can show X Y = I.  Before grinding,
+;;; (vecmat-inverse-facts) adds, for each hypothesis X Y = I(k), the
+;;; transposed pair Y^T X^T = I and, when X is square, the reversed pairs
+;;; Y X = I and X^T Y^T = I, the invertibility of X and Y, and
+;;; rmat_inv(X) = Y, rmat_inv(Y) = X; for each hypothesis is_invertible?(M)
+;;; it adds the same facts for the pair M, rmat_inv(M).  It scans only the
+;;; hypotheses present when it starts, so it cannot loop.  rmat_inv and
+;;; is_invertible? are not expanded.
+;;; -------------------------------------------------------------------------
+
+(defparameter vecmat-inverse-rewrite-rules
+  '("rmat_mult_cancel" "rmat_vec_mult_cancel" "rmat_mult_cancel_end"
+    "rmat_inv_inv" "rmat_inv_transpose" "rmat_inv_mult" "rmat_inv_identity"
+    "rmat_inv_scale" "rmat_inv_orthogonal" "rmat_inv_orthonormal_cols"
+    "invertible_rmat_inv" "invertible_transpose" "invertible_mult"
+    "invertible_identity" "invertible_scale" "matrix_inverse_rmat_inv"
+    "rmat_scale_one"
+    ;; the inverse of a two-factor product next to its factors, e.g. the
+    ;; Gram matrix: (X Y)^{-1} (X (Y Z)) = Z and the other forms
+    "rmat_inv_mult_cancel" "rmat_inv_mult_cancel_vec"
+    "rmat_inv_mult_cancel_right" "rmat_inv_mult_cancel_right_vec"
+    "rmat_inv_mult_cancel_end" "rmat_inv_symmetric"))
+
+(defparameter vecmat-inverse-exclude '("rmat_inv" "is_invertible?"))
+
+(defun vecmat-inverse-visible? ()
+  (vecmat-visible? "inverse_pair_facts"))
+
+(defun vecmat-inverse-excludes ()
+  (when (vecmat-visible? "rmat_inv_facts") vecmat-inverse-exclude))
+
+;; E is an application of the function named ID (a symbol such as |rmat_mult|).
+(defun vecmat-app-of? (e id)
+  (and (application? e) (name-expr? (operator e)) (eq (id (operator e)) id)))
+
+;; The antecedent formulas of the current goal, without their negation.
+(defun vecmat-antecedents ()
+  (loop for sf in (s-forms (current-goal *ps*))
+        when (negation? (formula sf)) collect (args1 (formula sf))))
+
+;; One fact-adding step per hypothesis X Y = I(k) (either orientation) and
+;; per hypothesis is_invertible?(M).
+(defun vecmat-inverse-fact-steps ()
+  (let ((pair-ok (vecmat-visible? "inverse_pair_facts"))
+        (inv-ok (vecmat-visible? "rmat_inv_facts")))
+    (loop for f in (vecmat-antecedents)
+          for prod = (when (equation? f)
+                       (cond ((and (vecmat-app-of? (args1 f) '|rmat_mult|)
+                                   (vecmat-app-of? (args2 f) '|identity_matrix|))
+                              (cons (args1 f) (args2 f)))
+                             ((and (vecmat-app-of? (args2 f) '|rmat_mult|)
+                                   (vecmat-app-of? (args1 f) '|identity_matrix|))
+                              (cons (args2 f) (args1 f)))))
+          when (and prod pair-ok)
+            collect `(vecmat-pair-facts ,(expr2str (argument (cdr prod)))
+                                        ,(expr2str (args1 (car prod)))
+                                        ,(expr2str (args2 (car prod))))
+          when (and inv-ok (vecmat-app-of? f '|is_invertible?|))
+            collect `(vecmat-inv-facts ,(expr2str (argument f))))))
+
+;; Fails unless the formula FNUM is no longer an implication, i.e., unless
+;; assert discharged the hypotheses of the lemma instance there.
+(defun vecmat-implication-at? (fnum)
+  (let ((sf (car (select-seq (s-forms (current-goal *ps*)) (list fnum)))))
+    (when sf
+      (let ((f (if (negation? (formula sf)) (args1 (formula sf)) (formula sf))))
+        (implication? f)))))
+
+(defstep vecmat-fail-if-implication (fnum)
+  (if (vecmat-implication-at? fnum) (fail) (skip))
+  "[matrix_decompositions] Fails if formula FNUM is an implication."
+  "")
+
+;; Instantiate LEMMA with ARGS, discharge its hypotheses with assert, and
+;; keep the conclusion; if the hypotheses are not discharged, or a TCC of
+;; the instantiation is not proved by the dimension lemmas, nothing is added.
+(defstep vecmat-add-lemma-facts (lemma &rest args)
+  (let ((step `(try (then (lemma ,lemma)
+                          (branch (inst -1 ,@args)
+                                  ((then (assert) (vecmat-fail-if-implication -1)
+                                         (flatten))
+                                   (then (dims-close) (fail)))))
+                    (skip) (skip))))
+    step)
+  "[matrix_decompositions] Adds the conclusion of LEMMA instantiated with ARGS when assert discharges its hypotheses; otherwise does nothing."
+  "")
+
+(defstep vecmat-pair-facts (k x y)
+  (let ((step `(then (vecmat-add-lemma-facts "inverse_pair_facts" ,k ,x ,y)
+                     (vecmat-add-lemma-facts "inverse_pair_facts_square" ,k ,x ,y)
+                     (try (vecmat-add-lemma-facts "rmat_inv_pair" ,k ,x ,y)
+                          (skip) (skip)))))
+    step)
+  "[matrix_decompositions] Adds the facts that follow from the hypothesis X Y = I(K)."
+  "")
+
+(defstep vecmat-inv-facts (m)
+  (let ((step `(vecmat-add-lemma-facts "rmat_inv_facts" ,m)))
+    step)
+  "[matrix_decompositions] Adds the facts that follow from the hypothesis is_invertible?(M)."
+  "")
+
+(defstep vecmat-inverse-facts ()
+  (if (vecmat-inverse-visible?)
+      (let ((step `(then (skosimp*)
+                         (try (expand "is_orthogonal?" -) (skip) (skip))
+                         (try (expand "is_orthonormal_cols?" -) (skip) (skip))
+                         (flatten)
+                         (vecmat-inverse-facts-scan))))
+        step)
+      (skip))
+  "[matrix_decompositions] Where the inverse theories are visible: skolemizes, expands the orthogonality predicates in the hypotheses, and adds the facts that follow from each hypothesis X Y = I and is_invertible?(M)."
+  "~%Adding the facts that follow from the inverse hypotheses")
+
+(defstep vecmat-inverse-facts-scan ()
+  (let ((steps (vecmat-inverse-fact-steps))
+        (step (if steps `(then ,@steps) '(skip))))
+    step)
+  "[matrix_decompositions] Adds the facts for the inverse hypotheses present now."
+  "")
+
+(defstep vecmat-dims ()
+  (let ((step `(then@ ,@(vecmat-install-steps vecmat-dims-rewrite-rules))))
+    step)
+  "[matrix_decompositions] Installs the nrows/ncols/length dimension lemmas as auto-rewrites."
+  "~%Dimension lemmas installed as auto-rewrites")
+
+(defstep vecmat-dims-off ()
+  (let ((step `(then@ ,@(vecmat-remove-steps vecmat-dims-rewrite-rules))))
+    step)
+  "[matrix_decompositions] Removes the dimension-lemma auto-rewrites."
+  "~%Dimension-lemma auto-rewrites removed")
+
+(defstep vecmat-distr ()
+  (let ((step `(then@ ,@(vecmat-install-steps vecmat-distr-rewrite-rules))))
+    step)
+  "[matrix_decompositions] Installs the vector/matrix distributivity, transpose, associativity and identity lemmas as auto-rewrites."
+  "~%Vector/matrix algebra lemmas installed as auto-rewrites")
+
+(defstep vecmat-distr-off ()
+  (let ((step `(then@ ,@(vecmat-remove-steps vecmat-distr-rewrite-rules))))
+    step)
+  "[matrix_decompositions] Removes the vector/matrix algebra auto-rewrites."
+  "~%Vector/matrix algebra auto-rewrites removed")
+
+(defstep dims-assert (&optional (fnums *))
+  (let ((step `(with-fresh-labels
+                ((dims! ,fnums))
+                (then@ ,@(vecmat-install-steps vecmat-dims-rewrite-rules)
+                       (flatten) (assert dims!)))))
+    step)
+  "[matrix_decompositions] Dimension lemmas as auto-rewrites, then (assert FNUMS): closes the nrows/ncols/length side goals spawned by instantiating matrix lemmas."
+  "~%Closing dimension goals with the dimension lemmas + assert")
+
+(defstep dims-close ()
+  (let ((step `(then@ ,@(vecmat-install-steps vecmat-dims-rewrite-rules)
+                      (flatten) (assert))))
+    step)
+  "[matrix_decompositions] Dimension lemmas as auto-rewrites, then flatten and a plain (assert) over the whole sequent (dims-assert restricts assert to the formulas present when it was invoked, which misses facts added by an enclosing strategy)."
+  "~%Closing dimension goals with the dimension lemmas + assert on the whole sequent")
+
+(defstep grind-vecmat (&optional (defs !) theories rewrites exclude
+                                 (if-match t) (updates? t) polarity?
+                                 (instantiator inst?) (let-reduce? t))
+  (let ((rules (append vecmat-dims-rewrite-rules vecmat-distr-rewrite-rules
+                       vecmat-inverse-rewrite-rules (enlist-it rewrites)))
+        (excl  (append vecmat-default-exclude vecmat-ops-exclude
+                       (vecmat-inverse-excludes) (enlist-it exclude)))
+        (step  `(then@ (vecmat-inverse-facts)
+                       ,@(vecmat-install-steps rules)
+                       (grind :defs ,defs :theories ,theories :exclude ,excl
+                              :if-match ,if-match :updates? ,updates?
+                              :polarity? ,polarity? :instantiator ,instantiator
+                              :let-reduce? ,let-reduce?))))
+    step)
+  "[matrix_decompositions] ALGEBRAIC grind: first vecmat-inverse-facts (where the inverse theories are visible); then the dimension, algebra and inverse lemmas are installed as auto-rewrites, the basic vector/matrix operations (rmat_mult, rmat_transpose, rvec_dot, ...) and the square-root / decomposition definitions stay opaque, everything else (is_symmetric?, gram_matrix, residual, ...) is expanded. Supports grind's own options; EXCLUDE and REWRITES are added to the defaults."
+  "~%Grinding in algebraic mode with the vector/matrix rewrite bundle")
+
+;; apply-extensionality without a formula number takes the first equation in
+;; the consequent, also one between numbers, and then fails; after grind has
+;; split a goal, the matrix or vector equation is often not the first one.
+(defun vecmat-ext-fnum ()
+  (find-sform (s-forms (current-goal *ps*)) '+
+              #'(lambda (sf)
+                  (let ((f (formula sf)))
+                    (and (equation? f)
+                         (let ((ty (find-supertype (type (args1 f)))))
+                           (or (funtype? ty) (recordtype? ty))))))))
+
+(defstep vecmat-ext (&optional hide?)
+  (let ((fnum (vecmat-ext-fnum)))
+    (if fnum (apply-extensionality fnum :hide? hide?) (skip)))
+  "[matrix_decompositions] apply-extensionality on the first consequent equation between functions or records (matrices, rows, vectors)."
+  "~%Applying extensionality to the first function or record equation")
+
+(defstep eval-vecmat (&optional exclude)
+  (let ((excl (append vecmat-default-exclude (vecmat-inverse-excludes)
+                      (enlist-it exclude)))
+        (step `(then (grind :exclude ,excl)
+                     (try (vecmat-ext :hide? t)
+                          (grind :exclude ,excl) (skip))
+                     (try (vecmat-ext :hide? t)
+                          (grind :exclude ,excl) (skip))
+                     (try (vecmat-ext :hide? t)
+                          (grind :exclude ,excl) (skip)))))
+    step)
+  "[matrix_decompositions] EVALUATION grind for concrete goals: grind with the operations expanded entry by entry, then up to three rounds of extensionality (the matrix/vector record, then a matrix's rows or a vector's entries, then a row's entries) each followed by grind -- the recipe that closes every concrete example in worked_examples.pvs. Square-root / decomposition definitions stay excluded."
+  "~%Evaluating entrywise with extensionality")
+
+;;; -------------------------------------------------------------------------
+;;; vecmat-normalize: a standard form for sums of matrices and of vectors.
+;;;
+;;; A sum is a linear combination  c_1 T_1 + ... + c_k T_k  built from
+;;; rmat_add, rmat_scale, rmat_neg (rvec_add, rvec_sub, rvec_scale, rvec_neg
+;;; for vectors); the terms T_i are the maximal subexpressions that are not
+;;; built with these operations (products, transposes, inverses, variables,
+;;; ...).  The standard form sorts the T_i by their printed form, adds the
+;;; coefficients of equal terms (the coefficients are polynomials in the
+;;; scalar subexpressions, with rational numbers), drops terms with
+;;; coefficient 0, omits coefficient 1 and nests the sum to the left:
+;;;     rmat_add(rmat_add(T_1, rmat_scale(c_2, T_2)), T_3).
+;;; A sum all of whose terms cancel becomes rmat_scale(0, T_1).
+;;;
+;;; The Lisp code computes the standard form nf(s) of one sum s that is not
+;;; in standard form, innermost first (a sum inside a term, e.g. inside
+;;; rmat_inv or rmat_transpose, before the sum around it), in the goal and
+;;; in the hypotheses.  The strategy then proves s = nf(s) as a separate
+;;; subgoal and replaces s by nf(s) everywhere.  s and nf(s) differ only by
+;;; the order of the terms and by scalar arithmetic, so the proof expands
+;;; only the sum and scalar operations, applies extensionality down to the
+;;; entries, and leaves the terms T_i opaque; the arithmetic of PVS then
+;;; proves the equation of the entries.  No commutativity lemma is ever
+;;; installed as a rewrite rule, so the procedure cannot loop: every step
+;;; replaces a sum by its standard form, and a sum in standard form is
+;;; never changed again.  Sums that contain bound variables (inside a
+;;; LAMBDA or a quantifier) are left alone.
+;;; -------------------------------------------------------------------------
+
+(defun vm-args (e)
+  (let ((a (argument e))) (if (tuple-expr? a) (exprs a) (list a))))
+
+(defun vm-op-id (e)
+  (and (application? e) (name-expr? (operator e)) (id (operator e))))
+
+(defun vm-record-typed? (e)
+  (let ((ty (ignore-errors (find-supertype (type e)))))
+    (and ty (recordtype? ty))))
+
+(defun vm-real-typed? (e)
+  (let ((ty (ignore-errors (find-supertype (type e)))))
+    (and ty (string= (format nil "~a" ty) "real"))))
+
+;; :add, :sub, :scale or :neg when E is a sum operation on matrices or
+;; vectors; NIL otherwise.
+(defun vm-linop (e)
+  (let ((op (vm-op-id e)))
+    (when (and op (vm-record-typed? e))
+      (let ((n (length (vm-args e))))
+        (cond ((and (member op '(|rmat_add| |rvec_add|)) (= n 2)) :add)
+              ((and (eq op '|rvec_sub|) (= n 2)) :sub)
+              ((and (member op '(|rmat_scale| |rvec_scale|)) (= n 2)) :scale)
+              ((and (member op '(|rmat_neg| |rvec_neg|)) (= n 1)) :neg))))))
+
+(defun vm-matrix-op? (e) (member (vm-op-id e) '(|rmat_add| |rmat_scale| |rmat_neg|)))
+
+;;; Polynomials: lists of (monomial . rational), a monomial being a sorted
+;;; list of the printed scalar atoms (with repetitions).
+(defun vm-mono-key (m) (format nil "~{~a~^*~}" m))
+
+(defun vm-poly-norm (p)
+  (let ((tbl (make-hash-table :test #'equal)) (keys nil))
+    (dolist (mc p)
+      (let ((k (vm-mono-key (car mc))))
+        (unless (nth-value 1 (gethash k tbl))
+          (push k keys)
+          (setf (gethash k tbl) (cons (car mc) 0)))
+        (incf (cdr (gethash k tbl)) (cdr mc))))
+    (sort (remove-if #'(lambda (mc) (zerop (cdr mc)))
+                     (mapcar #'(lambda (k) (gethash k tbl)) keys))
+          #'string< :key #'(lambda (mc) (vm-mono-key (car mc))))))
+
+(defun vm-poly-const (c) (vm-poly-norm (list (cons nil c))))
+(defun vm-poly-add (p q) (vm-poly-norm (append p q)))
+(defun vm-poly-scale (p c)
+  (vm-poly-norm (mapcar #'(lambda (mc) (cons (car mc) (* c (cdr mc)))) p)))
+(defun vm-poly-mul (p q)
+  (vm-poly-norm (loop for a in p append
+                      (loop for b in q collect
+                            (cons (sort (append (copy-list (car a)) (copy-list (car b))) #'string<)
+                                  (* (cdr a) (cdr b)))))))
+(defun vm-poly-zero? (p) (null p))
+(defun vm-poly-one? (p) (and (= (length p) 1) (null (car (car p))) (= (cdr (car p)) 1)))
+(defun vm-poly-constant (p)
+  (cond ((null p) 0) ((and (= (length p) 1) (null (car (car p)))) (cdr (car p)))))
+
+(defun vm-poly-atom (e) (list (cons (list (expr2str e)) 1)))
+
+;; The polynomial of a real-valued expression.
+(defun vm-scalar-poly (e)
+  (let ((op (vm-op-id e)))
+    (cond ((number-expr? e) (vm-poly-const (number e)))
+          ((and op (vm-real-typed? e) (member op '(|+| |-| |*| |/|)))
+           (let ((as (vm-args e)))
+             (cond ((and (eq op '|+|) (= (length as) 2))
+                    (vm-poly-add (vm-scalar-poly (first as)) (vm-scalar-poly (second as))))
+                   ((and (eq op '|-|) (= (length as) 2))
+                    (vm-poly-add (vm-scalar-poly (first as))
+                                 (vm-poly-scale (vm-scalar-poly (second as)) -1)))
+                   ((and (eq op '|-|) (= (length as) 1))
+                    (vm-poly-scale (vm-scalar-poly (first as)) -1))
+                   ((and (eq op '|*|) (= (length as) 2))
+                    (vm-poly-mul (vm-scalar-poly (first as)) (vm-scalar-poly (second as))))
+                   ((and (eq op '|/|) (= (length as) 2))
+                    (let ((d (vm-poly-constant (vm-scalar-poly (second as)))))
+                      (if (and d (/= d 0))
+                          (vm-poly-scale (vm-scalar-poly (first as)) (/ 1 d))
+                        (vm-poly-atom e))))
+                   (t (vm-poly-atom e)))))
+          (t (vm-poly-atom e)))))
+
+(defun vm-rat-str (c)
+  (cond ((integerp c) (if (< c 0) (format nil "(~d)" c) (format nil "~d" c)))
+        (t (format nil "(~d/~d)" (numerator c) (denominator c)))))
+
+(defun vm-poly-str (p)
+  (if (null p) "0"
+    (format nil "(~{~a~^ + ~})"
+            (mapcar #'(lambda (mc)
+                        (let ((atoms (mapcar #'(lambda (a) (format nil "(~a)" a)) (car mc))))
+                          (format nil "~{~a~^ * ~}"
+                                  (if (and atoms (= (cdr mc) 1))
+                                      atoms
+                                    (cons (vm-rat-str (cdr mc)) atoms)))))
+                    p))))
+
+;;; The linear structure of a sum: a list of (term . polynomial).
+(defun vm-collect (e c)
+  (case (vm-linop e)
+    (:add (append (vm-collect (first (vm-args e)) c) (vm-collect (second (vm-args e)) c)))
+    (:sub (append (vm-collect (first (vm-args e)) c)
+                  (vm-collect (second (vm-args e)) (vm-poly-scale c -1))))
+    (:scale (vm-collect (second (vm-args e))
+                        (vm-poly-mul c (vm-scalar-poly (first (vm-args e))))))
+    (:neg (vm-collect (first (vm-args e)) (vm-poly-scale c -1)))
+    (t (list (cons e c)))))
+
+;; The scalar coefficient expressions written in a sum.
+(defun vm-scalars (e)
+  (case (vm-linop e)
+    ((:add :sub) (append (vm-scalars (first (vm-args e))) (vm-scalars (second (vm-args e)))))
+    (:scale (cons (first (vm-args e)) (vm-scalars (second (vm-args e)))))
+    (:neg (vm-scalars (first (vm-args e))))
+    (t nil)))
+
+;; Terms with their polynomials: equal terms merged, zero terms dropped,
+;; sorted by the printed term.
+(defun vm-merged-terms (e)
+  (let ((tbl (make-hash-table :test #'equal)) (keys nil))
+    (dolist (tp (vm-collect e (vm-poly-const 1)))
+      (let ((k (expr2str (car tp))))
+        (unless (nth-value 1 (gethash k tbl))
+          (push k keys)
+          (setf (gethash k tbl) nil))
+        (setf (gethash k tbl) (vm-poly-add (gethash k tbl) (cdr tp)))))
+    (sort (remove-if #'(lambda (kp) (vm-poly-zero? (cdr kp)))
+                     (mapcar #'(lambda (k) (cons k (gethash k tbl))) keys))
+          #'string< :key #'car)))
+
+;; The terms of E as written, (printed term scaled? polynomial), if E has
+;; the shape of a standard form (a left-nested sum of T and c T); :NOT
+;; otherwise.
+(defun vm-literal-term (e)
+  (case (vm-linop e)
+    ((nil) (list (expr2str e) nil (vm-poly-const 1)))
+    (:scale (let ((x (second (vm-args e))))
+              (if (vm-linop x) :not
+                (list (expr2str x) t (vm-scalar-poly (first (vm-args e)))))))
+    (t :not)))
+
+(defun vm-literal-terms (e)
+  (if (eq (vm-linop e) :add)
+      (let ((left (vm-literal-terms (first (vm-args e))))
+            (right (vm-literal-term (second (vm-args e)))))
+        (if (or (eq left :not) (eq right :not)) :not (append left (list right))))
+    (let ((tm (vm-literal-term e))) (if (eq tm :not) :not (list tm)))))
+
+;; E is in standard form: terms strictly increasing, no zero coefficient
+;; (except the single zero term of a sum that cancels), no explicit
+;; coefficient 1.
+(defun vm-normal? (e)
+  (let ((lit (vm-literal-terms e)))
+    (and (not (eq lit :not))
+         (or (and (= (length lit) 1) (second (first lit)) (vm-poly-zero? (third (first lit))))
+             (and (every #'(lambda (tm) (and (not (vm-poly-zero? (third tm)))
+                                             (not (and (second tm) (vm-poly-one? (third tm))))))
+                         lit)
+                  (loop for (a b) on (mapcar #'first lit) while b always (string< a b)))))))
+
+(defun vm-nf-string (e)
+  (let* ((mat (vm-matrix-op? e))
+         (add (if mat "rmat_add" "rvec_add"))
+         (scale (if mat "rmat_scale" "rvec_scale"))
+         (strs (mapcar #'(lambda (kp)
+                           (if (vm-poly-one? (cdr kp)) (car kp)
+                             (format nil "~a(~a, ~a)" scale (vm-poly-str (cdr kp)) (car kp))))
+                       (vm-merged-terms e))))
+    (if (null strs)
+        (format nil "~a(0, ~a)" scale
+                (car (sort (mapcar #'(lambda (tp) (expr2str (car tp)))
+                                   (vm-collect e (vm-poly-const 1)))
+                           #'string<)))
+      (reduce #'(lambda (acc s) (format nil "~a(~a, ~a)" add acc s)) strs))))
+
+(defun vm-children (e)
+  (cond ((application? e) (cons (operator e) (vm-args e)))
+        ((tuple-expr? e) (exprs e))
+        ((binding-expr? e) (list (expression e)))
+        ((record-expr? e) (mapcar #'expression (assignments e)))
+        ((update-expr? e) (cons (expression e) (mapcar #'expression (assignments e))))
+        ((or (field-application? e) (projection-application? e)) (list (argument e)))
+        (t nil)))
+
+;; The first sum not in standard form, innermost first, without free
+;; variables.
+(defun vm-find (e)
+  (if (vm-linop e)
+      (or (some #'vm-find (mapcar #'car (vm-collect e (vm-poly-const 1))))
+          (some #'vm-find (vm-scalars e))
+          (and (not (vm-normal? e)) (null (freevars e)) e))
+    (some #'vm-find (vm-children e))))
+
+;; WHERE is * (the whole sequent) or - (the hypotheses only).
+(defun vm-candidate (&optional (where '*))
+  (loop for sf in (s-forms (current-goal *ps*))
+        for c = (and (or (not (eq where '-)) (negation? (formula sf)))
+                     (vm-find (formula sf)))
+        when c return c))
+
+;; The skolem constants of the current goal, printed.
+(defun vm-skolem-names ()
+  (let ((names nil))
+    (labels ((walk (e)
+               (when (and (name-expr? e) (skolem-const-decl? (declaration e)))
+                 (pushnew (expr2str e) names :test #'string=))
+               (mapc #'walk (vm-children e))))
+      (dolist (sf (s-forms (current-goal *ps*))) (walk (formula sf))))
+    names))
+
+;; Adds the type constraints of the skolem constants (dimensions of the
+;; matrices, bounds of the indices) as hypotheses.
+(defstep vecmat-typepred-skolems ()
+  (let ((step `(then ,@(mapcar #'(lambda (nm) `(try (typepred ,nm) (skip) (skip)))
+                               (vm-skolem-names)))))
+    step)
+  "[matrix_decompositions] typepred of every skolem constant in the goal."
+  "~%Adding the types of the skolem constants")
+
+;; Side goals on dimensions and index bounds (the dimension lemmas are
+;; installed by vecmat-normalize).
+(defstep vecmat-dims-side ()
+  (then (skosimp*) (vecmat-typepred-skolems) (flatten) (assert) (try (ground) (skip) (skip)))
+  "[matrix_decompositions] Skolemize, add the types of the skolem constants, then assert and ground."
+  "~%Closing a dimension side goal")
+
+;; Proves s = nf(s): only the sum and scalar operations are expanded.
+(defstep vecmat-lincomb-eq ()
+  (let ((step `(then (hide-all-but 1)
+                     (try (vecmat-ext :hide? t) (skip) (skip))
+                     ,@(mapcar #'(lambda (d) `(try (expand ,d) (skip) (skip)))
+                               '("rmat_add" "rmat_scale" "rmat_neg" "rvec_add" "rvec_sub"
+                                 "rvec_scale" "rvec_neg" "makematrix" "makevec"))
+                     (assert)
+                     (try (vecmat-ext :hide? t) (assert) (skip))
+                     (try (vecmat-ext :hide? t) (assert) (skip))
+                     (try (vecmat-ext :hide? t) (assert) (skip))
+                     (vecmat-dims-side))))
+    step)
+  "[matrix_decompositions] Proves an equation s = nf(s) between two linear combinations of the same terms: the sum and scalar operations are expanded, extensionality goes down to the entries, the terms stay opaque, and the arithmetic of PVS closes the entries."
+  "~%Proving a sum equal to its standard form")
+
+(defstep vecmat-normalize-loop (&optional (n 40) (where *))
+  (let ((cand (when (> n 0) (vm-candidate where)))
+        (step (if cand
+                  `(branch (case ,(format nil "~a = ~a" (expr2str cand) (vm-nf-string cand)))
+                           ((then (replace -1 :hide? t)
+                                  (vecmat-normalize-loop :n ,(- n 1) :where ,where))
+                            (vecmat-lincomb-eq)
+                            (vecmat-dims-side)))
+                '(skip))))
+    step)
+  "[matrix_decompositions] Brings the sums of the sequent (WHERE * ) or of the hypotheses (WHERE -) to standard form one at a time (at most N)."
+  "~%Bringing one sum to standard form")
+
+(defstep vecmat-normalize (&optional (n 40) (where *))
+  (let ((step (if (vm-candidate where)
+                  `(then@ ,@(vecmat-install-steps vecmat-dims-rewrite-rules)
+                          (vecmat-normalize-loop :n ,n :where ,where))
+                '(skip))))
+    step)
+  "[matrix_decompositions] Standard form for sums of matrices and vectors, in the goal and the hypotheses (WHERE *, the default) or in the hypotheses only (WHERE -): terms sorted by their printed form, coefficients of equal terms added, zero terms dropped (see the comment above vm-args). Makes no change when every sum is in standard form."
+  "~%Bringing the sums of matrices and vectors to standard form")
+
+;; The algebraic mode, then the standard form; another round while the
+;; standard form changes the sequent, at most ROUNDS rounds.
+(defstep vecmat-algebra-loop (&optional (rounds 4) exclude rewrites)
+  (let ((step (if (> rounds 0)
+                  `(then (grind-vecmat :exclude ,exclude :rewrites ,rewrites)
+                         (try (vecmat-normalize)
+                              (vecmat-algebra-loop :rounds ,(- rounds 1)
+                                                   :exclude ,exclude :rewrites ,rewrites)
+                              (skip)))
+                '(skip))))
+    step)
+  "[matrix_decompositions] grind-vecmat, then vecmat-normalize; repeated while the standard form changes the sequent (at most ROUNDS times)."
+  "~%Algebraic mode and standard form, repeated")
+
+(defstep vecmat-close (&optional exclude rewrites (rounds 4))
+  (let ((step
+         `(then
+           (skosimp*)
+           (cond-match
+            (("nrows(%a) = %b" "ncols(%a) = %b" "length(%a) = %b"
+              "%a`rows = %b" "%a`cols = %b" "%a`length = %b")
+             (dims-assert))
+            (else (skip)))
+           (vecmat-normalize :where -)
+           (vecmat-algebra-loop :rounds ,rounds :exclude ,exclude :rewrites ,rewrites)
+           (eval-vecmat :exclude ,exclude))))
+    step)
+  "[matrix_decompositions] Structure-dispatching closer: skolemize; a dimension equation first gets dims-assert; the sums in the hypotheses are brought to standard form; then the algebraic mode grind-vecmat (operations opaque, algebra lemmas as rewrites, plus any REWRITES you name, e.g. :rewrites (\"normal_equations\")) and the standard form of sums vecmat-normalize, repeated while the standard form changes the sequent (at most ROUNDS rounds); whatever is left is handed to eval-vecmat (entrywise evaluation with bounded extensionality). When the hypotheses contain no sum that changes, the first round of the algebraic mode sees the goal as vecmat-close-once does."
+  "~%Dispatching on the shape of the goal")
+
+;; The closer before the standard form of sums: the algebraic mode once,
+;; then the evaluation mode.
+(defstep vecmat-close-once (&optional exclude rewrites)
+  (let ((step
+         `(then
+           (skosimp*)
+           (cond-match
+            (("nrows(%a) = %b" "ncols(%a) = %b" "length(%a) = %b"
+              "%a`rows = %b" "%a`cols = %b" "%a`length = %b")
+             (dims-assert))
+            (else (skip)))
+           (grind-vecmat :exclude ,exclude :rewrites ,rewrites)
+           (eval-vecmat :exclude ,exclude))))
+    step)
+  "[matrix_decompositions] The vecmat-close before the standard form of sums: dims-assert for a dimension equation, then grind-vecmat once and eval-vecmat on what is left."
+  "~%Dispatching on the shape of the goal (algebraic mode once)")
+
+;;; -------------------------------------------------------------------------
+;;; matsuite: put a matrix of the test suite into the sequent.
+;;;
+;;;   (matsuite "hilb" 3)                 adds  A = hilbert_mat(3)   (fresh name)
+;;;   (matsuite "pascal" 4 :name "P")     adds  P = pascal_mat(4)
+;;;   (matsuite "rot2" "3/5" "4/5")       adds  A = rotation2(3/5, 4/5)
+;;;   (matsuite "vander" "n!1" "x!1")     adds  A = vandermonde_mat(n!1)(x!1)
+;;;
+;;; Parameters are written exactly as PVS expressions (numbers, skolem
+;;; constants, any term); the strategy assembles the PVS expression from
+;;; the table below and calls (name-replace NAME EXPR :hide? nil), so every
+;;; occurrence of the matrix already in the sequent is abbreviated by NAME
+;;; and the definition NAME = EXPR stays visible as a hypothesis.  Use
+;;; (matsuite) with no arguments (or an unknown name) to list the test suite.
+;;; -------------------------------------------------------------------------
+
+(defparameter matsuite-table
+  '(("eye" 1 "eye(~a)")
+    ("identity" 1 "identity_matrix(~a)")
+    ("zeros" 2 "zeros_mat(~a, ~a)")
+    ("ones" 2 "ones_mat(~a, ~a)")
+    ("const" 3 "const_mat(~a, ~a, ~a)")
+    ("diag" 2 "diag_mat(~a)(~a)")
+    ("tridiag" 4 "tridiag_mat(~a)(~a, ~a, ~a)")
+    ("hilb" 1 "hilbert_mat(~a)")
+    ("vander" 2 "vandermonde_mat(~a)(~a)")
+    ("spd" 1 "spd_mat(~a)")
+    ("singular" 1 "singular_mat(~a)")
+    ("illcond" 2 "ill_conditioned_mat(~a, ~a)")
+    ("pascal" 1 "pascal_mat(~a)")
+    ("toeplitz" 3 "toeplitz_mat(~a)(~a, ~a)")
+    ("hankel" 2 "hankel_mat(~a)(~a)")
+    ("circulant" 2 "circulant_mat(~a)(~a)")
+    ("jordan" 2 "jordan_block(~a, ~a)")
+    ("compan" 2 "companion_mat(~a)(~a)")
+    ("rot2" 2 "rotation2(~a, ~a)")
+    ("givens" 5 "givens_mat(~a)(~a, ~a, ~a, ~a)")
+    ("outer" 3 "outer_mat(~a)(~a, ~a)")
+    ("householder" 2 "householder(~a)(~a)")
+    ("minij" 1 "minij_mat(~a)")
+    ("lehmer" 1 "lehmer_mat(~a)")
+    ("kms" 2 "kms_mat(~a, ~a)")
+    ("frank" 1 "frank_mat(~a)")
+    ("moler" 1 "moler_mat(~a)")
+    ("wilkinson" 1 "wilkinson_mat(~a)")
+    ("magic3" 0 "magic3")
+    ("upper_ones" 1 "upper_ones(~a)")
+    ("lower_ones" 1 "lower_ones(~a)")))
+
+(defun matsuite-usage ()
+  (format nil "~{~a~^~%~}"
+          (mapcar #'(lambda (e) (format nil "  ~12a ~a parameter~:p: ~a" (car e) (cadr e) (caddr e)))
+                  matsuite-table)))
+
+(defun matsuite-param (p)
+  ;; A bare fraction such as 3/5 typechecks as numfield inside NAME, which
+  ;; the real-valued gallery functions reject; coerce it explicitly.
+  (let ((str (format nil "~a" p)))
+    (if (and (find #\/ str)
+             (every #'(lambda (ch) (or (digit-char-p ch) (member ch '(#\/ #\- #\. #\Space)))) str))
+        (format nil "(~a :: real)" str)
+      str)))
+
+(defun matsuite-expr (gallery params)
+  (let ((entry (assoc gallery matsuite-table :test #'string-equal)))
+    (cond ((null entry) nil)
+          ((/= (length params) (cadr entry)) :arity)
+          (t (apply #'format nil (caddr entry) (mapcar #'matsuite-param params))))))
+
+(defstep matsuite (&optional (gallery "") p1 p2 p3 p4 p5 name)
+  (let ((params (remove nil (list p1 p2 p3 p4 p5)))
+        (expr   (matsuite-expr gallery params))
+        (nm     (or name (freshname "A")))
+        (step   (cond ((null expr)
+                       `(printf "matsuite: unknown test-suite matrix ~s.  Known:~%~a" ,gallery ,(matsuite-usage)))
+                      ((eq expr :arity)
+                       `(printf "matsuite: ~s takes ~a parameter(s), got ~a" ,gallery
+                                ,(cadr (assoc gallery matsuite-table :test #'string-equal)) ,(length params)))
+                      (t `(then (name-replace ,nm ,expr :hide? nil)
+                                (printf "matsuite: ~a = ~a" ,nm ,expr))))))
+    step)
+  "[matrix_decompositions] (matsuite \"<name>\" p1 .. pk [:name N]) introduces N = <test-suite matrix>(p1, .., pk) into the sequent (N fresh unless given), abbreviating existing occurrences. Test-suite names: eye identity zeros ones const diag tridiag hilb vander spd singular illcond pascal toeplitz hankel circulant jordan compan rot2 givens outer householder minij lehmer kms frank moler wilkinson magic3 upper_ones lower_ones. Parameters are PVS expressions written as strings or numbers."
+  "~%Introducing a gallery matrix")

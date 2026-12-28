@@ -1,0 +1,104 @@
+jacobi_svd_subspaces_left_rect[n: posnat]: THEORY  % Bonjour
+%-------------------------------------------------------------------------
+% The theorem of jacobi_svd_subspaces_left for every m x n matrix A with
+% m >= n.  For an m x n matrix W, rect_proj(W, s, x) = W E W^T, with
+% E(l, l) = 1 if s(l) = x and 0 otherwise; for the left factor U of a thin
+% SVD it is the orthogonal projection onto the left singular subspace of x.
+%   Main result: jacobi_svd_subspace_convergence_lr_rect
+%   Proof:       A = Q B with Q^T Q = I and B square (svd_split); the
+%                iteration on A is Q times that on B, and multiplication by
+%                Q preserves the distances (rect_cluster_dist_sq_mult).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_svd_subspaces_left[n]
+IMPORTING jacobi_svd_convergence_rect[n]
+
+%-- Projections for m x n matrices ----------------------------------------
+
+rect_proj(W: rmat | ncols(W) = n, s: [below(n) -> real], x: real):
+    {P: rmat | nrows(P) = nrows(W) AND ncols(P) = nrows(W)} =
+    rmat_mult(rmat_mult(W, cluster_diag(s, x)), rmat_transpose(W))
+
+% w - P w.
+rect_resid(W: rmat | ncols(W) = n, s: [below(n) -> real], x: real,
+           w: rvec | length(w) = nrows(W)): {r: rvec | length(r) = nrows(W)} =
+    rvec_add(w, rvec_scale(-1, rmat_vec_mult(rect_proj(W, s, x), w)))
+
+% ||w - P w||^2.
+rect_span_dist_sq(W: rmat | ncols(W) = n, s: [below(n) -> real], x: real,
+                  w: rvec | length(w) = nrows(W)): real =
+    rvec_dot(rect_resid(W, s, x, w), rect_resid(W, s, x, w))
+
+% ||(I - P) X_x||_F^2, where X_x has the columns j of X with s(aff(j)) = x.
+rect_cluster_dist_sq(W: rmat | ncols(W) = n, s: [below(n) -> real], x: real,
+                     aff: [below(n) -> below(n)],
+                     X: rmat | nrows(X) = nrows(W) AND ncols(X) = n): real =
+    sigma(0, n - 1, (LAMBDA (j: below(n)):
+      IF s(aff(j)) = x THEN rect_span_dist_sq(W, s, x, col(X, j)) ELSE 0 ENDIF))
+
+%-- Multiplication by a matrix with orthonormal columns -------------------
+
+orthonormal_cols_vec_cancel: LEMMA
+    FORALL (Q: orthomat, z: rvecN(n)):
+      rmat_vec_mult(rmat_transpose(Q), rmat_vec_mult(Q, z)) = z
+
+rect_resid_mult: LEMMA
+    FORALL (Q: orthomat, W: square_mat(n), s: [below(n) -> real], x: real, z: rvecN(n)):
+      rect_resid(rmat_mult(Q, W), s, x, rmat_vec_mult(Q, z)) =
+        rmat_vec_mult(Q, cluster_resid(W, s, x, z))
+
+rect_span_dist_sq_mult: LEMMA
+    FORALL (Q: orthomat, W: square_mat(n), s: [below(n) -> real], x: real, z: rvecN(n)):
+      rect_span_dist_sq(rmat_mult(Q, W), s, x, rmat_vec_mult(Q, z)) = span_dist_sq(W, s, x, z)
+
+rect_cluster_dist_sq_mult: LEMMA
+    FORALL (Q: orthomat, W, X: square_mat(n), s: [below(n) -> real], x: real,
+            aff: [below(n) -> below(n)]):
+      rect_cluster_dist_sq(rmat_mult(Q, W), s, x, aff, rmat_mult(Q, X)) =
+        cluster_dist_sq(W, s, x, aff, X)
+
+%-- Main theorem ----------------------------------------------------------
+
+jacobi_svd_subspace_convergence_lr_rect: THEOREM
+    FORALL (m: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      EXISTS (U: rmat, S, V: square_mat(n), aff: [below(n) -> below(n)]):
+        nrows(U) = m AND ncols(U) = n AND is_orthonormal_cols?(U) AND
+        rect_diagonal_nonneg?(S) AND
+        is_orthogonal?(V) AND rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+        A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) AND
+        (FORALL (k: nat):
+           A = rmat_mult(rmat_mult(svd_approx_U_rect(A, k), svd_approx_S(A, k)),
+                         rmat_transpose(V_iterate_colcyclic(A, k)))) AND
+        (FORALL (i: below(n)):
+           convergence((LAMBDA (k: nat): at(svd_approx_S(A, k), i, i)), at(S, aff(i), aff(i)))) AND
+        (FORALL (p: below(n)):
+           sigma(0, n - 1, (LAMBDA (j: below(n)):
+             IF at(S, aff(j), aff(j)) = at(S, p, p) THEN 1 ELSE 0 ENDIF)) =
+           sigma(0, n - 1, (LAMBDA (l: below(n)):
+             IF at(S, l, l) = at(S, p, p) THEN 1 ELSE 0 ENDIF))) AND
+        (FORALL (p: below(n)):
+           convergence((LAMBDA (k: nat):
+             cluster_dist_sq(V, sv(S), at(S, p, p), aff, V_iterate_colcyclic(A, k))), 0)) AND
+        (FORALL (p: below(n)):
+           at(S, p, p) > 0 IMPLIES
+           convergence((LAMBDA (k: nat):
+             rect_cluster_dist_sq(U, sv(S), at(S, p, p), aff, svd_approx_U_rect(A, k))), 0)) AND
+        (FORALL (i, j: below(n)):
+           at(S, aff(i), aff(i)) > 0 AND at(S, aff(j), aff(j)) > 0 IMPLIES
+           convergence((LAMBDA (k: nat):
+             rvec_dot(col(svd_approx_U_rect(A, k), i), col(svd_approx_U_rect(A, k), j))),
+             IF i = j THEN 1 ELSE 0 ENDIF))
+
+%________________________________________________________
+% "The essence of mathematics lies in its freedom."
+%                                              - Georg Cantor
+
+  % ~The End~ %
+  END jacobi_svd_subspaces_left_rect

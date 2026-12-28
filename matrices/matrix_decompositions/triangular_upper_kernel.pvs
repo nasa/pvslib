@@ -1,0 +1,134 @@
+triangular_upper_kernel: THEORY  % Ciao
+%-------------------------------------------------------------------------
+% An upper triangular matrix with a zero diagonal entry has a nonzero
+% vector in its kernel; equivalently, an upper triangular matrix with
+% trivial kernel has nonzero diagonal entries (is nonsingular_upper?).
+%   Main results: upper_triangular_zero_diag_has_kernel,
+%                 upper_triangular_trivial_kernel_implies_nonsingular
+%   Proof:        induction on n via the leading (n-1) x (n-1) block: if it
+%                 is singular, append 0 to its kernel vector; otherwise the
+%                 last diagonal entry is 0, so solve for the first n-1
+%                 entries and append 1.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/20/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING triangular_inverse
+
+%-- Leading principal block -----------------------------------------------
+
+% sub_mat(A, n-1, n-1) deletes the last row and column of A.
+at_sub_mat_last: LEMMA
+    FORALL (A: mat | ncols(A) = nrows(A) AND nrows(A) > 0, r, c: below(nrows(A) - 1)):
+      at(sub_mat(A, nrows(A) - 1, nrows(A) - 1), r, c) = at(A, r, c)
+
+nrows_sub_mat_last: LEMMA
+    FORALL (A: mat | ncols(A) = nrows(A) AND nrows(A) > 0):
+      nrows(sub_mat(A, nrows(A) - 1, nrows(A) - 1)) = nrows(A) - 1
+
+ncols_sub_mat_last: LEMMA
+    FORALL (A: mat | ncols(A) = nrows(A) AND nrows(A) > 0):
+      ncols(sub_mat(A, nrows(A) - 1, nrows(A) - 1)) = ncols(A) - 1
+
+sub_mat_last_upper_triangular: LEMMA
+    FORALL (A: mat | ncols(A) = nrows(A) AND nrows(A) > 0):
+      is_upper_triangular?(A) IMPLIES is_upper_triangular?(sub_mat(A, nrows(A) - 1, nrows(A) - 1))
+
+%-- Appending an entry to a vector ----------------------------------------
+
+at_vec_append_last: LEMMA
+    FORALL (n: posnat, v: vecN(n), w: real): at(vec_append(n, v, w), n) = w
+
+at_vec_append_prefix: LEMMA
+    FORALL (n: posnat, v: vecN(n), w: real, k: below(n)): at(vec_append(n, v, w), k) = at(v, k)
+
+vec_append_nonzero: LEMMA
+    FORALL (n: posnat, v: vecN(n), w: real):
+      v /= zero_vecN(n) IMPLIES vec_append(n, v, w) /= zero_vecN(n + 1)
+
+%-- Row products ----------------------------------------------------------
+
+% The partial dot product over [0, j) depends only on the first j entries.
+init_rvec_dot_extensional: LEMMA
+    FORALL (j: nat):
+      FORALL (u1, v1, u2, v2: rvec):
+        length(u1) = length(v1) AND length(u2) = length(v2) AND
+        j <= length(u1) AND j <= length(u2) AND
+        (FORALL (k: nat): k < j IMPLIES at(u1, k) = at(u2, k)) AND
+        (FORALL (k: nat): k < j IMPLIES at(v1, k) = at(v2, k))
+        IMPLIES init_rvec_dot(u1, v1, j) = init_rvec_dot(u2, v2, j)
+
+rvec_dot_row_sub_mat_last: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1), r: below(n), y: vecN(n), c: real):
+      rvec_dot(row(A, r), vec_append(n, y, c)) =
+        rvec_dot(row(sub_mat(A, n, n), r), y) + at(A, r, n) * c
+
+% For any upper triangular A, not necessarily nonsingular.
+upper_triangular_init_dot_prefix_zero: LEMMA
+    FORALL (m: nat):
+      FORALL (A: mat | is_upper_triangular?(A) AND ncols(A) = nrows(A), r: below(nrows(A)), x: rvec | length(x) = ncols(A)):
+        m <= r IMPLIES init_rvec_dot(row(A, r), x, m) = 0
+
+rvec_dot_row_n_vec_append: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1) | is_upper_triangular?(A), y: vecN(n), c: real):
+      rvec_dot(row(A, n), vec_append(n, y, c)) = at(A, n, n) * c
+
+%-- Induction -------------------------------------------------------------
+
+upper_triangular_kernel_base: LEMMA
+    FORALL (A: square_mat(1) | is_upper_triangular?(A), i: below(1) | at(A, i, i) = 0):
+      EXISTS (x: rvecN(1)): x /= zero_vecN(1) AND rmat_vec_mult(A, x) = zero_vecN(1)
+
+% The leading block has a kernel vector y: take x = (y, 0).
+upper_triangular_kernel_step_recurse: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1) | is_upper_triangular?(A),
+            y: rvecN(n) | y /= zero_vecN(n) AND rmat_vec_mult(sub_mat(A, n, n), y) = zero_vecN(n)):
+      EXISTS (x: rvecN(n + 1)): x /= zero_vecN(n + 1) AND rmat_vec_mult(A, x) = zero_vecN(n + 1)
+
+upper_triangular_kernel_step_recurse_ex: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1) | is_upper_triangular?(A)):
+      (EXISTS (y: rvecN(n)): y /= zero_vecN(n) AND rmat_vec_mult(sub_mat(A, n, n), y) = zero_vecN(n))
+      IMPLIES
+      (EXISTS (x: rvecN(n + 1)): x /= zero_vecN(n + 1) AND rmat_vec_mult(A, x) = zero_vecN(n + 1))
+
+solve_backward_dot_correct: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), r: below(n)):
+      rvec_dot(row(U, r), solve_backward(n)(U, b)) = at(b, r)
+
+% The leading block U is nonsingular and a(n,n) = 0: take x = (y, 1) with
+% U y = -(last column of A without its last entry).
+upper_triangular_kernel_step_solve_witness: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1) | is_upper_triangular?(A) AND nonsingular_upper?(sub_mat(A, n, n))
+            AND at(A, n, n) = 0):
+      EXISTS (x: rvecN(n + 1)): x /= zero_vecN(n + 1) AND rmat_vec_mult(A, x) = zero_vecN(n + 1)
+
+% If the leading block is nonsingular, the zero diagonal entry is a(n,n).
+upper_triangular_kernel_step_solve: LEMMA
+    FORALL (n: posnat, A: square_mat(n + 1) | is_upper_triangular?(A) AND nonsingular_upper?(sub_mat(A, n, n)),
+            i: below(n + 1) | at(A, i, i) = 0):
+      EXISTS (x: rvecN(n + 1)): x /= zero_vecN(n + 1) AND rmat_vec_mult(A, x) = zero_vecN(n + 1)
+
+%-- Main theorem ----------------------------------------------------------
+
+upper_triangular_zero_diag_has_kernel: LEMMA
+    FORALL (n: posnat):
+      FORALL (A: square_mat(n) | is_upper_triangular?(A), i: below(n) | at(A, i, i) = 0):
+        EXISTS (x: rvecN(n)): x /= zero_vecN(n) AND rmat_vec_mult(A, x) = zero_vecN(n)
+
+upper_triangular_trivial_kernel_implies_nonsingular: LEMMA
+    FORALL (n: posnat, A: square_mat(n) | is_upper_triangular?(A)):
+      (FORALL (x: rvecN(n)): rmat_vec_mult(A, x) = zero_vecN(n) IMPLIES x = zero_vecN(n))
+      IMPLIES nonsingular_upper?(A)
+
+%________________________________________________________
+% "Divide each difficulty into as many parts as is feasible and
+%  necessary to resolve it."
+%                                              - René Descartes
+
+  % ~The End~ %
+END triangular_upper_kernel

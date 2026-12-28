@@ -1,0 +1,229 @@
+rmat_sin_theta_bound[n: posnat]: THEORY  % Salve
+%-------------------------------------------------------------------------
+% A sin-Theta perturbation bound. Let A be symmetric, A v_i = alpha(i) v_i
+% and Atilde w_j = alphatilde(j) w_j, where v_i = col(V,i), w_j = col(Vt,j)
+% and V, Vt are orthogonal. If |alphatilde(j) - alpha(i)| >= gap for all
+% i in I and j in J, then the square root of the sum of (v_i . w_j)^2 over
+% i in I, j in J is at most ||Atilde - A||_F / gap.
+%   Main results: sin_theta_bound_sq, sin_theta_bound (a form of the
+%                 Davis-Kahan sin-Theta theorem)
+%   Proof:       (v_i . w_j)(alphatilde(j) - alpha(i)) equals
+%                v_i . (Atilde - A) w_j, and by Parseval the squares of
+%                these sum to ||Atilde - A||_F^2.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/29/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING real_matrix_ops
+IMPORTING real_vector_ops
+IMPORTING rmat_vec_mult_assoc
+IMPORTING rvec_dot_adjoint
+IMPORTING rmat_classes
+IMPORTING rmat_mult_distrib
+IMPORTING sigma_below[n]
+IMPORTING reals@sigma_swap[below(n)]
+IMPORTING jacobi_gram_eigvec_perturbation[n]
+
+%-- Entrywise identity ----------------------------------------------------
+
+rmat_vec_mult_sub_distrib: LEMMA
+    FORALL (A: square_mat(n), B: square_mat(n), x: rvecN(n)):
+      rmat_vec_mult(rmat_add(A, rmat_scale(-1, B)), x)
+        = rvec_add(rmat_vec_mult(A, x), rvec_scale(-1, rmat_vec_mult(B, x)))
+
+sin_theta_entry_identity: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real], i: below(n), j: below(n) |
+            is_symmetric?(A) AND
+            rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i)) AND
+            rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))):
+      rvec_dot(col(V, i), col(Vt, j)) * (alphatilde(j) - alpha(i))
+        = rvec_dot(col(V, i), rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j)))
+
+%-- Frobenius norm and orthogonal invariance ------------------------------
+
+% The squared Frobenius norm, as the sum of the squared row lengths.
+frob_sq(M: square_mat(n)): real =
+    sigma(0, n - 1, (LAMBDA (k: below(n)): rvec_dot(row(M, k), row(M, k))))
+
+row_col_entry_pointwise: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n), j: below(n), k: below(n)):
+      sq(at(rmat_vec_mult(M, col(Wt, j)), k)) = sq(rvec_dot(row(M, k), col(Wt, j)))
+
+row_col_sq_pointwise: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n), j: below(n)):
+      rvec_dot(rmat_vec_mult(M, col(Wt, j)), rmat_vec_mult(M, col(Wt, j)))
+        = sigma(0, n - 1, (LAMBDA (k: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))
+
+% row_col_sq_pointwise with the quantifier over j inside.
+row_col_sq_pointwise_j: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n)):
+      FORALL (j: below(n)):
+        rvec_dot(rmat_vec_mult(M, col(Wt, j)), rmat_vec_mult(M, col(Wt, j)))
+          = sigma(0, n - 1, (LAMBDA (k: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))
+
+frob_sq_col_sigma: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n)):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): rvec_dot(rmat_vec_mult(M, col(Wt, j)), rmat_vec_mult(M, col(Wt, j)))))
+        = sigma(0, n - 1, (LAMBDA (j: below(n)): sigma(0, n - 1, (LAMBDA (k: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))))
+
+frob_sq_double_sigma_swap: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n)):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): sigma(0, n - 1, (LAMBDA (k: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))))
+        = sigma(0, n - 1, (LAMBDA (k: below(n)): sigma(0, n - 1, (LAMBDA (j: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))))
+
+frob_sq_row_parseval_k: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n) | rmat_mult(Wt, rmat_transpose(Wt)) = identity_matrix(n) AND
+                                                   rmat_mult(rmat_transpose(Wt), Wt) = identity_matrix(n)):
+      FORALL (k: below(n)):
+        sigma(0, n - 1, (LAMBDA (j: below(n)): sq(rvec_dot(row(M, k), col(Wt, j))))) = rvec_dot(row(M, k), row(M, k))
+
+frob_sq_row_parseval: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n) | rmat_mult(Wt, rmat_transpose(Wt)) = identity_matrix(n) AND
+                                                   rmat_mult(rmat_transpose(Wt), Wt) = identity_matrix(n)):
+      sigma(0, n - 1, (LAMBDA (k: below(n)): sigma(0, n - 1, (LAMBDA (j: below(n)): sq(rvec_dot(row(M, k), col(Wt, j)))))))
+        = frob_sq(M)
+
+% ||M||_F^2 = sum_j ||M w_j||^2 for the columns w_j of an orthogonal Wt.
+frob_sq_orthonormal_basis: LEMMA
+    FORALL (M: square_mat(n), Wt: square_mat(n) | rmat_mult(Wt, rmat_transpose(Wt)) = identity_matrix(n) AND
+                                                   rmat_mult(rmat_transpose(Wt), Wt) = identity_matrix(n)):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): rvec_dot(rmat_vec_mult(M, col(Wt, j)), rmat_vec_mult(M, col(Wt, j)))))
+        = frob_sq(M)
+
+%-- Sum over all pairs ----------------------------------------------------
+
+sin_theta_sq_pointwise: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real], i: below(n), j: below(n) |
+            is_symmetric?(A) AND
+            rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i)) AND
+            rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))):
+      sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))
+        = sq(rvec_dot(col(V, i), rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j))))
+
+sin_theta_col_sigma_j: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real] |
+            is_symmetric?(A) AND
+            (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i)))):
+      FORALL (j: below(n) | rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))):
+        sigma(0, n - 1, (LAMBDA (i: below(n)): sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))))
+          = sigma(0, n - 1, (LAMBDA (i: below(n)): sq(rvec_dot(col(V, i), rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j))))))
+
+sin_theta_dot_commute_pointwise: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n), i: below(n), j: below(n)):
+      sq(rvec_dot(col(V, i), rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j))))
+        = sq(rvec_dot(rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j)), col(V, i)))
+
+% For fixed j the sum over i is ||(Atilde - A) w_j||^2 (Parseval).
+sin_theta_row_parseval_j: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real] |
+            is_symmetric?(A) AND
+            rmat_mult(V, rmat_transpose(V)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+            (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i)))):
+      FORALL (j: below(n) | rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))):
+        sigma(0, n - 1, (LAMBDA (i: below(n)): sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))))
+          = rvec_dot(rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j)),
+                     rmat_vec_mult(rmat_add(Atilde, rmat_scale(-1, A)), col(Vt, j)))
+
+sin_theta_col_sigma: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real] |
+            is_symmetric?(A) AND
+            rmat_mult(V, rmat_transpose(V)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+            rmat_mult(Vt, rmat_transpose(Vt)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(Vt), Vt) = identity_matrix(n) AND
+            (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i))) AND
+            (FORALL (j: below(n)): rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j)))):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): sigma(0, n - 1, (LAMBDA (i: below(n)):
+        sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))))))
+        = frob_sq(rmat_add(Atilde, rmat_scale(-1, A)))
+
+sin_theta_key_double_identity: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real] |
+            is_symmetric?(A) AND
+            rmat_mult(V, rmat_transpose(V)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+            rmat_mult(Vt, rmat_transpose(Vt)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(Vt), Vt) = identity_matrix(n) AND
+            (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i))) AND
+            (FORALL (j: below(n)): rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j)))):
+      sigma(0, n - 1, (LAMBDA (i: below(n)): sigma(0, n - 1, (LAMBDA (j: below(n)):
+        sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))))))
+        = frob_sq(rmat_add(Atilde, rmat_scale(-1, A)))
+
+%-- Main theorems ---------------------------------------------------------
+
+sin_theta_row_termwise_sq: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real], i: below(n),
+            J: [below(n) -> bool], gap: posreal |
+            FORALL (j: below(n)): J(j) IMPLIES abs(alphatilde(j) - alpha(i)) >= gap):
+      sq(gap) * sigma(0, n - 1, (LAMBDA (j: below(n)): IF J(j) THEN sq(rvec_dot(col(V, i), col(Vt, j))) ELSE 0 ENDIF))
+        <= sigma(0, n - 1, (LAMBDA (j: below(n)): sq(rvec_dot(col(V, i), col(Vt, j))) * sq(alphatilde(j) - alpha(i))))
+
+sin_theta_bound_sq: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n) |
+            is_symmetric?(A) AND
+            rmat_mult(V, rmat_transpose(V)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+            rmat_mult(Vt, rmat_transpose(Vt)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(Vt), Vt) = identity_matrix(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real],
+            I: [below(n) -> bool], J: [below(n) -> bool], gap: posreal):
+      (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i))) AND
+      (FORALL (j: below(n)): rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))) AND
+      (FORALL (i: below(n), j: below(n)): I(i) AND J(j) IMPLIES abs(alphatilde(j) - alpha(i)) >= gap)
+      IMPLIES
+      sigma(0, n - 1, (LAMBDA (i: below(n)):
+        IF I(i) THEN sigma(0, n - 1, (LAMBDA (j: below(n)): IF J(j) THEN sq(rvec_dot(col(V, i), col(Vt, j))) ELSE 0 ENDIF))
+        ELSE 0 ENDIF))
+        <= frob_sq(rmat_add(Atilde, rmat_scale(-1, A))) / sq(gap)
+
+frob_sq_nonneg: LEMMA
+    FORALL (M: square_mat(n)): frob_sq(M) >= 0
+
+sin_theta_double_sigma_nonneg: LEMMA
+    FORALL (V: square_mat(n), Vt: square_mat(n), I: [below(n) -> bool], J: [below(n) -> bool]):
+      sigma(0, n - 1, (LAMBDA (i: below(n)):
+        IF I(i) THEN sigma(0, n - 1, (LAMBDA (j: below(n)): IF J(j) THEN sq(rvec_dot(col(V, i), col(Vt, j))) ELSE 0 ENDIF))
+        ELSE 0 ENDIF))
+        >= 0
+
+frob_sq_div_nonneg: LEMMA
+    FORALL (M: square_mat(n), g: posreal): frob_sq(M) / sq(g) >= 0
+
+sin_theta_bound: LEMMA
+    FORALL (A: square_mat(n), Atilde: square_mat(n), V: square_mat(n), Vt: square_mat(n) |
+            is_symmetric?(A) AND
+            rmat_mult(V, rmat_transpose(V)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+            rmat_mult(Vt, rmat_transpose(Vt)) = identity_matrix(n) AND
+            rmat_mult(rmat_transpose(Vt), Vt) = identity_matrix(n),
+            alpha: [below(n) -> real], alphatilde: [below(n) -> real],
+            I: [below(n) -> bool], J: [below(n) -> bool], gap: posreal):
+      (FORALL (i: below(n)): rmat_vec_mult(A, col(V, i)) = rvec_scale(alpha(i), col(V, i))) AND
+      (FORALL (j: below(n)): rmat_vec_mult(Atilde, col(Vt, j)) = rvec_scale(alphatilde(j), col(Vt, j))) AND
+      (FORALL (i: below(n), j: below(n)): I(i) AND J(j) IMPLIES abs(alphatilde(j) - alpha(i)) >= gap)
+      IMPLIES
+      sqrt(sigma(0, n - 1, (LAMBDA (i: below(n)):
+        IF I(i) THEN sigma(0, n - 1, (LAMBDA (j: below(n)): IF J(j) THEN sq(rvec_dot(col(V, i), col(Vt, j))) ELSE 0 ENDIF))
+        ELSE 0 ENDIF)))
+        <= sqrt(frob_sq(rmat_add(Atilde, rmat_scale(-1, A)))) / gap
+
+%________________________________________________________
+% "But the errors are not in the art, but in the artificers."
+%                                                - Isaac Newton
+
+  % ~The End~ %
+END rmat_sin_theta_bound

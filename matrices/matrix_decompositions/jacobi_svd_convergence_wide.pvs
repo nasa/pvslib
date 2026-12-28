@@ -1,0 +1,88 @@
+jacobi_svd_convergence_wide[m: posnat]: THEORY  % Namaste
+%-------------------------------------------------------------------------
+% The convergence theorems for an m x n matrix A with m <= n, by the
+% iteration applied to A^T, with factors U(k), S(k), V(k):
+% A = V(k) S(k) U(k)^T at every k, V(k) = V_iterate_colcyclic(A^T, k)
+% converges to the left singular vectors of A, and
+% U(k) = svd_approx_U_rect(A^T, k) to the right ones.
+%   Main results: jacobi_svd_convergence_wide,
+%                 jacobi_singular_vectors_converge_distinct_wide
+%   Proof:        the theorems for m >= n applied to A^T, transposed.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/02/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_distinct_singular_vectors_rect[m]
+IMPORTING jacobi_gram_svd_convex_combo[m]
+
+% A factorization U S V^T of A^T with S diagonal, transposed.
+transpose_svd_form: LEMMA
+    FORALL (A, U: rmat,
+            S: rmat | ncols(U) = nrows(S) AND nrows(S) = ncols(S) AND rect_diagonal_nonneg?(S),
+            V: rmat | ncols(S) = ncols(V)):
+      rmat_transpose(A) = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) IMPLIES
+        A = rmat_mult(rmat_mult(V, S), rmat_transpose(U))
+
+% Convergence to an SVD of A.
+jacobi_svd_convergence_wide: THEOREM
+    FORALL (n: posnat | n >= m, A: rmat | nrows(A) = m AND ncols(A) = n):
+      EXISTS (U, S, V: rmat, aff: [below(m) -> below(m)]):
+        nrows(U) = m AND ncols(U) = m AND is_orthogonal?(U) AND
+        rmat_mult(rmat_transpose(U), U) = identity_matrix(m) AND
+        nrows(S) = m AND ncols(S) = m AND rect_diagonal_nonneg?(S) AND
+        nrows(V) = n AND ncols(V) = m AND is_orthonormal_cols?(V) AND
+        A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) AND
+        (FORALL (k: nat):
+           A = rmat_mult(rmat_mult(V_iterate_colcyclic(rmat_transpose(A), k),
+                                   svd_approx_S(rmat_transpose(A), k)),
+                         rmat_transpose(svd_approx_U_rect(rmat_transpose(A), k)))) AND
+        (FORALL (i: below(m)):
+           convergence((LAMBDA (k: nat): at(svd_approx_S(rmat_transpose(A), k), i, i)),
+                       at(S, aff(i), aff(i)))) AND
+        (FORALL (j: below(m)):
+           convergence((LAMBDA (k: nat):
+                          sigma(0, m - 1, (LAMBDA (l: below(m)):
+                            IF at(S, l, l) /= at(S, aff(j), aff(j))
+                            THEN sq(rvec_dot(col(U, l), col(V_iterate_colcyclic(rmat_transpose(A), k), j)))
+                            ELSE 0 ENDIF))),
+                       0)) AND
+        (FORALL (j: below(m)):
+           at(S, aff(j), aff(j)) > 0 IMPLIES
+           convergence((LAMBDA (k: nat):
+                          sigma(0, m - 1, (LAMBDA (l: below(m)):
+                            IF at(S, l, l) /= at(S, aff(j), aff(j))
+                            THEN sq(rvec_dot(col(V, l), col(svd_approx_U_rect(rmat_transpose(A), k), j)))
+                            ELSE 0 ENDIF))),
+                       0))
+
+% Distinct singular values: the columns of V_iterate_colcyclic(A^T, k)
+% converge, up to a sign, to left singular vectors of A.
+jacobi_singular_vectors_converge_distinct_wide: THEOREM
+    FORALL (n: posnat | n >= m, A: rmat | nrows(A) = m AND ncols(A) = n):
+      EXISTS (U: orthoV, S, V: rmat, aff: [below(m) -> below(m)]):
+        nrows(S) = m AND ncols(S) = m AND rect_diagonal_nonneg?(S) AND
+        nrows(V) = n AND ncols(V) = m AND is_orthonormal_cols?(V) AND
+        A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) AND
+        (FORALL (i: below(m)):
+           convergence((LAMBDA (k: nat): at(svd_approx_S(rmat_transpose(A), k), i, i)),
+                       at(S, aff(i), aff(i)))) AND
+        ((FORALL (i, j: below(m)): i /= j IMPLIES at(S, i, i) /= at(S, j, j)) IMPLIES
+           (FORALL (j: below(m)):
+              EXISTS (sg: real):
+                (sg = 1 OR sg = -1) AND
+                convergence?(m)((LAMBDA (k: nat): col(V_iterate_colcyclic(rmat_transpose(A), k), j)),
+                                rvec_scale(sg, col(U, aff(j))))))
+
+%________________________________________________________
+% "And as every present state of a simple substance is naturally a
+%  consequence of its preceding state, so its present is pregnant
+%  with its future."
+%                                   - Gottfried Wilhelm Leibniz
+
+  % ~The End~ %
+  END jacobi_svd_convergence_wide

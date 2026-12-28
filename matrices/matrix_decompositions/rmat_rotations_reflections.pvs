@@ -1,0 +1,151 @@
+rmat_rotations_reflections: THEORY  % Salve
+%-------------------------------------------------------------------------
+% Plane rotations and reflections: the 2 x 2 rotation [c -s; s c], the
+% n x n Givens rotation givens_mat(n)(p, q, c, s) in the (p, q) plane, the
+% outer product outer_mat(n)(u, v) = u v^T, and the Householder reflection
+% householder(n)(u) = I - 2 u u^T/(u . u) (the identity for u = 0).  For
+% c^2 + s^2 = 1 the rotations are orthogonal; for every u the reflection is
+% symmetric, orthogonal and an involution (H H = I).
+%   Main results: givens_mat_is_orthogonal, householder_orthogonal
+%   Proof:        each row of a Givens rotation is a combination of
+%                 standard basis vectors, so the dot product of two rows is
+%                 computed directly; H H = I from (u u^T)(u u^T) =
+%                 (u . u) u u^T.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/06/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_classes
+IMPORTING rvec_dot_adjoint
+IMPORTING triangular_inverse
+IMPORTING rmat_vec_mult_assoc
+IMPORTING rmat_mult_distrib
+
+%-- Definitions -----------------------------------------------------------
+
+rotation2(c: real, s: real): square_mat(2) =
+    makematrix(2, 2, [: [: c, -s :], [: s, c :] :])
+
+givens_mat(n: posnat)(p, q: below(n), c, s: real): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)):
+      IF i = j THEN (IF i = p OR i = q THEN c ELSE 1 ENDIF)
+      ELSIF i = p AND j = q THEN -s
+      ELSIF i = q AND j = p THEN s
+      ELSE 0 ENDIF)
+
+% outer_mat(n)(u, v) = u v^T.
+outer_mat(n: posnat)(u, v: rvecN(n)): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): at(u, i) * at(v, j))
+
+% I - 2 u u^T/(u . u), and the identity for u = 0.
+householder(n: posnat)(u: rvecN(n)): rmat =
+    IF u = zero_vecN(n) THEN identity_matrix(n)
+    ELSE rmat_add(identity_matrix(n), rmat_scale(-2 / rvec_dot(u, u), outer_mat(n)(u, u)))
+    ENDIF
+
+entry_rotation2: LEMMA
+    FORALL (c, s: real, i, j: below(2)): at(rotation2(c, s), i, j) = (IF i = j THEN c ELSIF i = 0 THEN -s ELSE s ENDIF)
+
+entry_givens_mat: LEMMA
+    FORALL (n: posnat, p, q: below(n), c, s: real, i, j: below(n)):
+      at(givens_mat(n)(p, q, c, s), i, j) =
+        (IF i = j THEN (IF i = p OR i = q THEN c ELSE 1 ENDIF)
+         ELSIF i = p AND j = q THEN -s
+         ELSIF i = q AND j = p THEN s
+         ELSE 0 ENDIF)
+
+entry_outer_mat: LEMMA FORALL (n: posnat, u, v: rvecN(n), i, j: below(n)): at(outer_mat(n)(u, v), i, j) = at(u, i) * at(v, j)
+
+rotation2_is_orthogonal: LEMMA FORALL (c, s: real): c * c + s * s = 1 IMPLIES is_orthogonal?(rotation2(c, s))
+
+rotation2_transpose: LEMMA FORALL (c, s: real): rmat_transpose(rotation2(c, s)) = rotation2(c, -s)
+
+givens_mat_2: LEMMA FORALL (c, s: real): givens_mat(2)(0, 1, c, s) = rotation2(c, s)
+
+%-- Combinations of standard basis vectors --------------------------------
+
+at_combo: LEMMA
+    FORALL (n: posnat, a, b: below(n), x, y: real, k: below(n)):
+      at(rvec_add(rvec_scale(x, std_basis(n)(a)), rvec_scale(y, std_basis(n)(b))), k)
+        = x * (IF k = a THEN 1 ELSE 0 ENDIF) + y * (IF k = b THEN 1 ELSE 0 ENDIF)
+
+dot_combo_left: LEMMA
+    FORALL (n: posnat, a, b: below(n), x, y: real, w: rvecN(n)):
+      rvec_dot(rvec_add(rvec_scale(x, std_basis(n)(a)), rvec_scale(y, std_basis(n)(b))), w)
+        = x * at(w, a) + y * at(w, b)
+
+dot_combo_right: LEMMA
+    FORALL (n: posnat, a, b: below(n), x, y: real, w: rvecN(n)):
+      rvec_dot(w, rvec_add(rvec_scale(x, std_basis(n)(a)), rvec_scale(y, std_basis(n)(b))))
+        = x * at(w, a) + y * at(w, b)
+
+%-- Givens rotations ------------------------------------------------------
+
+row_givens_mat: LEMMA
+    FORALL (n: posnat, p: below(n), q: below(n) | p /= q, c, s: real, i: below(n)):
+      row(givens_mat(n)(p, q, c, s), i) =
+        IF i = p THEN rvec_add(rvec_scale(c, std_basis(n)(p)), rvec_scale(-s, std_basis(n)(q)))
+        ELSIF i = q THEN rvec_add(rvec_scale(s, std_basis(n)(p)), rvec_scale(c, std_basis(n)(q)))
+        ELSE std_basis(n)(i) ENDIF
+
+givens_row_dot: LEMMA
+    FORALL (n: posnat, p: below(n), q: below(n) | p /= q, c, s: real, i, j: below(n)):
+      c * c + s * s = 1 IMPLIES
+      rvec_dot(row(givens_mat(n)(p, q, c, s), i), row(givens_mat(n)(p, q, c, s), j)) =
+        (IF i = j THEN 1 ELSE 0 ENDIF)
+
+givens_mat_is_orthogonal: LEMMA
+    FORALL (n: posnat, p: below(n), q: below(n) | p /= q, c, s: real):
+      c * c + s * s = 1 IMPLIES is_orthogonal?(givens_mat(n)(p, q, c, s))
+
+%-- Outer products u u^T --------------------------------------------------
+
+nrows_ncols_outer: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): nrows(outer_mat(n)(u, u)) = n AND ncols(outer_mat(n)(u, u)) = n
+
+outer_symmetric: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): is_symmetric?(outer_mat(n)(u, u))
+
+row_outer: LEMMA
+    FORALL (n: posnat, u: rvecN(n), i: below(n)): row(outer_mat(n)(u, u), i) = rvec_scale(at(u, i), u)
+
+col_outer: LEMMA
+    FORALL (n: posnat, u: rvecN(n), j: below(n)): col(outer_mat(n)(u, u), j) = rvec_scale(at(u, j), u)
+
+real_mult_rearrange: LEMMA
+    FORALL (a, b, c: real): a * (b * c) = c * (a * b)
+
+outer_mult_outer: LEMMA
+    FORALL (n: posnat, u: rvecN(n)):
+      rmat_mult(outer_mat(n)(u, u), outer_mat(n)(u, u)) = rmat_scale(rvec_dot(u, u), outer_mat(n)(u, u))
+
+%-- Householder reflections -----------------------------------------------
+
+nrows_ncols_householder: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): nrows(householder(n)(u)) = n AND ncols(householder(n)(u)) = n
+
+householder_symmetric: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): is_symmetric?(householder(n)(u))
+
+householder_involutive: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): rmat_mult(householder(n)(u), householder(n)(u)) = identity_matrix(n)
+
+householder_orthogonal: LEMMA
+    FORALL (n: posnat, u: rvecN(n)): is_orthogonal?(householder(n)(u))
+
+householder_vec_mult: LEMMA
+    FORALL (n: posnat, u: rvecN(n) | u /= zero_vecN(n), w: rvecN(n)):
+      rmat_vec_mult(householder(n)(u), w) = rvec_sub(w, rvec_scale(2 * rvec_dot(u, w) / rvec_dot(u, u), u))
+
+%________________________________________________________
+% "As long as algebra and geometry proceeded along separate paths,
+%  their advance was slow and their applications limited."
+%                                       - Joseph-Louis Lagrange
+
+  % ~The End~ %
+  END rmat_rotations_reflections

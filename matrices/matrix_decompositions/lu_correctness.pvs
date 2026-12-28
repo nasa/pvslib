@@ -1,0 +1,384 @@
+lu_correctness: THEORY  % Ciao
+%-------------------------------------------------------------------------
+% Correctness of LU decomposition with partial pivoting: the result of
+% lu_decompose satisfies P A = L U. The invariant at column i is P A = L U
+% together with: every column c >= i of L is still the standard basis
+% vector e_c. The pivot swap and each elimination step preserve it.
+%   Main result: lu_decompose_correct
+%   Proof:       induction on n - i over lu_step, and on n - r over
+%                eliminate_from
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/18/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_decomposition
+
+%-- What eliminate_from and the partial swap change -----------------------
+
+% eliminate_from(n, st, i, r) changes L only in column i and in rows >= r,
+% and does not change P.
+
+eliminate_from_L_col_unchanged_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+        m = n - r AND c /= i IMPLIES
+        at(eliminate_from(n, st, i, r)`L, k, c) = at(st`L, k, c)
+
+eliminate_from_L_col_unchanged: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+      c /= i IMPLIES at(eliminate_from(n, st, i, r)`L, k, c) = at(st`L, k, c)
+
+eliminate_from_L_row_unchanged_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+        m = n - r AND k < r IMPLIES
+        at(eliminate_from(n, st, i, r)`L, k, c) = at(st`L, k, c)
+
+eliminate_from_L_row_unchanged: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), k: below(n), c: below(n)):
+      k < r IMPLIES at(eliminate_from(n, st, i, r)`L, k, c) = at(st`L, k, c)
+
+eliminate_from_P_unchanged_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n)):
+        m = n - r IMPLIES eliminate_from(n, st, i, r)`P = st`P
+
+eliminate_from_P_unchanged: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n)):
+      eliminate_from(n, st, i, r)`P = st`P
+
+% rmat_swap_rows_upto(n)(M, i, p, k) changes only the columns < k.
+rmat_swap_rows_upto_col_unchanged: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), k: upto(n), r: below(n), c: below(n)):
+      c >= k IMPLIES at(rmat_swap_rows_upto(n)(M, i, p, k), r, c) = at(M, r, c)
+
+%-- The column invariant of L ---------------------------------------------
+
+% Column c of L is the standard basis vector e_c
+L_col_is_std_basis(n: posnat, L: square_mat(n), c: below(n)): bool =
+    FORALL (k: below(n)): at(L, k, c) = (IF k = c THEN 1 ELSE 0 ENDIF)
+
+rmat_swap_rows_upto_col_std_basis_preserved: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n)):
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, M, c))
+      IMPLIES
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, rmat_swap_rows_upto(n)(M, i, p, i), c))
+
+L_col_is_std_basis_zero_tail: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n)):
+      L_col_is_std_basis(n, L, i)
+      IMPLIES
+      (FORALL (k: below(n)): k >= i + 1 IMPLIES at(L, k, i) = 0)
+
+L_col_is_std_basis_weaken: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n)):
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, L, c))
+      IMPLIES
+      (FORALL (c: below(n)): c > i IMPLIES L_col_is_std_basis(n, L, c))
+
+eliminate_from_L_col_is_std_basis_preserved: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n)):
+      (FORALL (c: below(n)): c > i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      (FORALL (c: below(n)): c > i IMPLIES L_col_is_std_basis(n, eliminate_from(n, st, i, r)`L, c))
+
+%-- Rows, columns and entries of the updated matrices ---------------------
+
+% If v(ii) = v(pp) = 0, swapping entries ii and pp of w does not change
+% v . w (stated for vectors of length n)
+init_rvec_dot_swap_zero_entries_n: LEMMA
+    FORALL (n: posnat, v: rvecN(n), w: rvecN(n), ii: below(n), pp: below(n), b: nat):
+      at(v, ii) = 0 AND at(v, pp) = 0 AND b <= n IMPLIES
+      init_rvec_dot(v,
+        makevec(n, LAMBDA (k: below(n)): IF k = ii THEN at(w, pp) ELSIF k = pp THEN at(w, ii) ELSE at(w, k) ENDIF),
+        b)
+      = init_rvec_dot(v, w, b)
+
+rvec_dot_swap_zero_entries_n: LEMMA
+    FORALL (n: posnat, v: rvecN(n), w: rvecN(n), ii: below(n), pp: below(n)):
+      at(v, ii) = 0 AND at(v, pp) = 0 IMPLIES
+      rvec_dot(v,
+        makevec(n, LAMBDA (k: below(n)): IF k = ii THEN at(w, pp) ELSIF k = pp THEN at(w, ii) ELSE at(w, k) ENDIF))
+      = rvec_dot(v, w)
+
+% at_row for an n x n matrix, with the bounds of the indices given by n
+lu_at_row: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), c: below(n)):
+      at(row(M, r), c) = at(M, r, c)
+
+at_rmat_update: LEMMA
+    FORALL (M: rmat, i: below(nrows(M)), j: below(ncols(M)), v: real, r: below(nrows(M)), c: below(ncols(M))):
+      at(rmat_update(M, i, j, v), r, c) = (IF r = i AND c = j THEN v ELSE at(M, r, c) ENDIF)
+
+rmat_update_zero_tail_preserved: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), i: below(n), v: real):
+      (FORALL (k: below(n)): k >= r IMPLIES at(M, k, i) = 0)
+      IMPLIES
+      (FORALL (k: below(n)): k >= r + 1 IMPLIES at(rmat_update(M, r, i, v), k, i) = 0)
+
+rmat_update_other_col_std_basis_preserved_above: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), i: below(n), v: real):
+      (FORALL (c: below(n)): c > i IMPLIES L_col_is_std_basis(n, M, c))
+      IMPLIES
+      (FORALL (c: below(n)): c > i IMPLIES L_col_is_std_basis(n, rmat_update(M, r, i, v), c))
+
+at_rmat_add_scaled_row: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), i: below(n), c: real, row_idx: below(n), col_idx: below(n)):
+      at(rmat_add_scaled_row(n)(M, r, i, c), row_idx, col_idx) =
+        (IF row_idx = r THEN at(M, r, col_idx) + c * at(M, i, col_idx) ELSE at(M, row_idx, col_idx) ENDIF)
+
+row_rmat_swap_rows_unaffected: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), r: below(n)):
+      r /= i AND r /= p IMPLIES row(rmat_swap_rows(n)(M, i, p), r) = row(M, r)
+
+row_rmat_swap_rows_at_i: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n)):
+      row(rmat_swap_rows(n)(M, i, p), i) = row(M, p)
+
+row_rmat_swap_rows_at_p: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n)):
+      row(rmat_swap_rows(n)(M, i, p), p) = row(M, i)
+
+col_rmat_swap_rows_is_swap: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), j: below(n)):
+      col(rmat_swap_rows(n)(M, i, p), j) =
+        makevec(n, LAMBDA (k: below(n)): IF k = i THEN at(M, p, j) ELSIF k = p THEN at(M, i, j) ELSE at(M, k, j) ENDIF)
+
+row_rmat_swap_rows_upto_unaffected: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), k: upto(n), r: below(n)):
+      r /= i AND r /= p IMPLIES row(rmat_swap_rows_upto(n)(M, i, p, k), r) = row(M, r)
+
+% If columns i and p >= i of L are e_i and e_p, row i of the partially
+% swapped L is row p of L with e_p replaced by e_i, and vice versa.
+row_rmat_swap_rows_upto_at_i: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n), p: below(n)):
+      p >= i AND (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, L, c)) IMPLIES
+      row(rmat_swap_rows_upto(n)(L, i, p, i), i) =
+        rvec_add(rvec_sub(row(L, p), std_basis(n)(p)), std_basis(n)(i))
+
+row_rmat_swap_rows_upto_at_p: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n), p: below(n)):
+      p >= i AND (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, L, c)) IMPLIES
+      row(rmat_swap_rows_upto(n)(L, i, p, i), p) =
+        rvec_add(rvec_sub(row(L, i), std_basis(n)(i)), std_basis(n)(p))
+
+%-- Pivot swap ------------------------------------------------------------
+
+% Swapping rows i and p of P and U, and of L in the columns < i, keeps
+% P A = L U; entry (r, j) for r /= i, p, for r = i and for r = p.
+lu_pivot_swap_entry_neq: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), p: below(n), r: below(n), j: below(n)):
+      p >= i AND r /= i AND r /= p AND
+      (FORALL (r2: below(n), j2: below(n)): at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(st`L, st`U), r2, j2)) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      at(rmat_mult(rmat_swap_rows(n)(st`P, i, p), A), r, j) =
+      at(rmat_mult(rmat_swap_rows_upto(n)(st`L, i, p, i), rmat_swap_rows(n)(st`U, i, p)), r, j)
+
+lu_pivot_swap_entry_at_i: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), p: below(n), j: below(n)):
+      p >= i AND
+      (FORALL (r2: below(n), j2: below(n)): at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(st`L, st`U), r2, j2)) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      at(rmat_mult(rmat_swap_rows(n)(st`P, i, p), A), i, j) =
+      at(rmat_mult(rmat_swap_rows_upto(n)(st`L, i, p, i), rmat_swap_rows(n)(st`U, i, p)), i, j)
+
+lu_pivot_swap_entry_at_p: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), p: below(n), j: below(n)):
+      p >= i AND
+      (FORALL (r2: below(n), j2: below(n)): at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(st`L, st`U), r2, j2)) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      at(rmat_mult(rmat_swap_rows(n)(st`P, i, p), A), p, j) =
+      at(rmat_mult(rmat_swap_rows_upto(n)(st`L, i, p, i), rmat_swap_rows(n)(st`U, i, p)), p, j)
+
+lu_pivot_swap_entry_correct: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), p: below(n), r: below(n), j: below(n)):
+      p >= i AND
+      (FORALL (r2: below(n), j2: below(n)): at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(st`L, st`U), r2, j2)) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      at(rmat_mult(rmat_swap_rows(n)(st`P, i, p), A), r, j) =
+      at(rmat_mult(rmat_swap_rows_upto(n)(st`L, i, p, i), rmat_swap_rows(n)(st`U, i, p)), r, j)
+
+lu_pivot_swap_correct: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), p: below(n)):
+      p >= i AND
+      rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      rmat_mult(rmat_swap_rows(n)(st`P, i, p), A) =
+        rmat_mult(rmat_swap_rows_upto(n)(st`L, i, p, i), rmat_swap_rows(n)(st`U, i, p))
+
+%-- Elimination step ------------------------------------------------------
+
+% The invariant holds at the start, L = I
+identity_matrix_col_is_std_basis: LEMMA
+    FORALL (n: posnat, c: below(n)): L_col_is_std_basis(n, identity_matrix(n), c)
+
+% Rows and columns of the single-entry updates, as the old row or column
+% plus a multiple of a standard basis vector
+row_rmat_update_at: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), j: below(n), v: real):
+      row(rmat_update(M, i, j, v), i) =
+        rvec_add(row(M, i), rvec_scale(v - at(M, i, j), std_basis(n)(j)))
+
+row_rmat_update_unaffected: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), j: below(n), v: real, r: below(n)):
+      r /= i IMPLIES row(rmat_update(M, i, j, v), r) = row(M, r)
+
+col_rmat_add_scaled_row_at: LEMMA
+    FORALL (n: posnat, M: square_mat(n), r: below(n), i: below(n), c: real, j: below(n)):
+      col(rmat_add_scaled_row(n)(M, r, i, c), j) =
+        rvec_add(col(M, j), rvec_scale(c * at(M, i, j), std_basis(n)(r)))
+
+nrows_ncols_rmat_update: LEMMA
+    FORALL (M: rmat, i: below(nrows(M)), j: below(ncols(M)), v: real):
+      nrows(rmat_update(M, i, j, v)) = nrows(M) AND ncols(rmat_update(M, i, j, v)) = ncols(M)
+
+% entry_rmat_mult for a product with rmat_update(...) on the left
+entry_rmat_mult_update_left: LEMMA
+    FORALL (M: rmat, i: below(nrows(M)), j: below(ncols(M)), v: real,
+            N: rmat | ncols(M) = nrows(N), r: below(nrows(M)), c: below(ncols(N))):
+      at(rmat_mult(rmat_update(M, i, j, v), N), r, c) =
+        rvec_dot(row(rmat_update(M, i, j, v), r), col(N, c))
+
+% One elimination step at row r > i (subtract m times row i of U from
+% row r, store m in L(r, i)) keeps P A = L U; entry form, row r and r2 /= r
+eliminate_step_entry_eq: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: below(n), j2: below(n)):
+      i < r AND
+      (FORALL (r2: below(n), j3: below(n)): at(rmat_mult(st`P, A), r2, j3) = at(rmat_mult(st`L, st`U), r2, j3)) AND
+      at(st`L, r, i) = 0 AND
+      L_col_is_std_basis(n, st`L, r)
+      IMPLIES
+      LET m = div_safe(at(st`U, r, i), at(st`U, i, i)),
+          newU = rmat_add_scaled_row(n)(st`U, r, i, -m),
+          newL = rmat_update(st`L, r, i, m)
+      IN at(rmat_mult(st`P, A), r, j2) = at(rmat_mult(newL, newU), r, j2)
+
+eliminate_step_entry_neq: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: below(n), r2: below(n), j2: below(n)):
+      i < r AND r2 /= r AND
+      (FORALL (r3: below(n), j3: below(n)): at(rmat_mult(st`P, A), r3, j3) = at(rmat_mult(st`L, st`U), r3, j3)) AND
+      L_col_is_std_basis(n, st`L, r)
+      IMPLIES
+      LET m = div_safe(at(st`U, r, i), at(st`U, i, i)),
+          newU = rmat_add_scaled_row(n)(st`U, r, i, -m),
+          newL = rmat_update(st`L, r, i, m)
+      IN at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(newL, newU), r2, j2)
+
+eliminate_step_entry_correct: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: below(n), r2: below(n), j2: below(n)):
+      i < r AND
+      (FORALL (r3: below(n), j3: below(n)): at(rmat_mult(st`P, A), r3, j3) = at(rmat_mult(st`L, st`U), r3, j3)) AND
+      at(st`L, r, i) = 0 AND
+      L_col_is_std_basis(n, st`L, r)
+      IMPLIES
+      LET m = div_safe(at(st`U, r, i), at(st`U, i, i)),
+          newU = rmat_add_scaled_row(n)(st`U, r, i, -m),
+          newL = rmat_update(st`L, r, i, m)
+      IN at(rmat_mult(st`P, A), r2, j2) = at(rmat_mult(newL, newU), r2, j2)
+
+eliminate_step_correct: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: below(n)):
+      i < r AND
+      (FORALL (r3: below(n), j3: below(n)): at(rmat_mult(st`P, A), r3, j3) = at(rmat_mult(st`L, st`U), r3, j3)) AND
+      at(st`L, r, i) = 0 AND
+      L_col_is_std_basis(n, st`L, r)
+      IMPLIES
+      LET m = div_safe(at(st`U, r, i), at(st`U, i, i)),
+          newU = rmat_add_scaled_row(n)(st`U, r, i, -m),
+          newL = rmat_update(st`L, r, i, m)
+      IN rmat_mult(st`P, A) = rmat_mult(newL, newU)
+
+% The elimination of all rows r, r+1, ..., n-1 keeps P A = L U, by
+% induction on m = n - r; L is assumed to be e_c only in columns c > i.
+eliminate_from_preserves_invariant_above_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: upto(n)):
+        m = n - r AND r >= i + 1 AND
+        rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+        (FORALL (k: below(n)): k >= r IMPLIES at(st`L, k, i) = 0) AND
+        (FORALL (k: below(n)): k > i IMPLIES L_col_is_std_basis(n, st`L, k))
+        IMPLIES
+        rmat_mult(st`P, A) = rmat_mult(eliminate_from(n, st, i, r)`L, eliminate_from(n, st, i, r)`U)
+
+eliminate_from_preserves_invariant_above: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n), r: upto(n)):
+      r >= i + 1 AND
+      rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+      (FORALL (k: below(n)): k >= r IMPLIES at(st`L, k, i) = 0) AND
+      (FORALL (k: below(n)): k > i IMPLIES L_col_is_std_basis(n, st`L, k))
+      IMPLIES
+      rmat_mult(st`P, A) = rmat_mult(eliminate_from(n, st, i, r)`L, eliminate_from(n, st, i, r)`U)
+
+%-- Induction over the columns --------------------------------------------
+
+% The two cases of the induction step, pivot_row = i and pivot_row /= i,
+% with the induction hypothesis (for smaller n - i) as a hypothesis
+lu_step_case_p_eq_i_helper: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n)):
+      pivot_row(n, st`U, i) = i AND
+      rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c)) AND
+      (FORALL (n2: posnat, A2: square_mat(n2), st2: lu_state(n2), i2: below(n2)):
+         n2 - i2 < n - i AND
+         rmat_mult(st2`P, A2) = rmat_mult(st2`L, st2`U) AND
+         (FORALL (c: below(n2)): c >= i2 IMPLIES L_col_is_std_basis(n2, st2`L, c))
+         IMPLIES
+         rmat_mult(lu_step(n2, st2, i2)`P, A2) = rmat_mult(lu_step(n2, st2, i2)`L, lu_step(n2, st2, i2)`U))
+      IMPLIES
+      rmat_mult(lu_step(n, st, i)`P, A) = rmat_mult(lu_step(n, st, i)`L, lu_step(n, st, i)`U)
+
+lu_step_case_p_neq_i_helper: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n)):
+      pivot_row(n, st`U, i) /= i AND
+      rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c)) AND
+      (FORALL (n2: posnat, A2: square_mat(n2), st2: lu_state(n2), i2: below(n2)):
+         n2 - i2 < n - i AND
+         rmat_mult(st2`P, A2) = rmat_mult(st2`L, st2`U) AND
+         (FORALL (c: below(n2)): c >= i2 IMPLIES L_col_is_std_basis(n2, st2`L, c))
+         IMPLIES
+         rmat_mult(lu_step(n2, st2, i2)`P, A2) = rmat_mult(lu_step(n2, st2, i2)`L, lu_step(n2, st2, i2)`U))
+      IMPLIES
+      rmat_mult(lu_step(n, st, i)`P, A) = rmat_mult(lu_step(n, st, i)`L, lu_step(n, st, i)`U)
+
+% By induction on m, for every m2 <= m (a strong induction on n - i)
+lu_step_preserves_invariant_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (m2: nat | m2 <= m):
+        FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n)):
+          m2 = n - i AND
+          rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+          (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+          IMPLIES
+          rmat_mult(lu_step(n, st, i)`P, A) = rmat_mult(lu_step(n, st, i)`L, lu_step(n, st, i)`U)
+
+lu_step_preserves_invariant: LEMMA
+    FORALL (n: posnat, A: square_mat(n), st: lu_state(n), i: below(n)):
+      rmat_mult(st`P, A) = rmat_mult(st`L, st`U) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      rmat_mult(lu_step(n, st, i)`P, A) = rmat_mult(lu_step(n, st, i)`L, lu_step(n, st, i)`U)
+
+%-- Main theorem ----------------------------------------------------------
+
+lu_decompose_correct: LEMMA
+    FORALL (n: posnat, A: square_mat(n)):
+      rmat_mult(lu_decompose(n)(A)`P, A) = rmat_mult(lu_decompose(n)(A)`L, lu_decompose(n)(A)`U)
+
+%________________________________________________________
+% "His duty is to demonstrate the truth of that which he asserts, or
+%  to cease from asserting."
+%                                             - Michael Faraday
+
+  % ~The End~ %
+END lu_correctness

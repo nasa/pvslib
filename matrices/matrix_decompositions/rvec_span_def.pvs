@@ -1,0 +1,140 @@
+rvec_span_def: THEORY  % Namaste
+%-------------------------------------------------------------------------
+% Linear combinations, span and linear independence of a family of k
+% vectors of length n.  vec_lincomb(n, k, vs, c, r) is the sum of
+% c(i) vs(i) for i < r.  The span is closed under linear combinations, so
+% if each vector of one family lies in the span of another family, the
+% whole span of the first family does.
+%   Main results: in_span_lincomb_closed, span_subset_of_span
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/21/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING real_vector_ops
+
+%-- Linear combinations ---------------------------------------------------
+
+vec_lincomb(n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c: [below(k) -> real], r: upto(k)): RECURSIVE vecN(n) =
+    IF r = 0 THEN zero_vecN(n)
+    ELSE rvec_add(vec_lincomb(n, k, vs, c, r - 1), rvec_scale(c(r - 1), vs(r - 1)))
+    ENDIF
+  MEASURE r
+
+vec_lincomb_step: LEMMA
+    FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c: [below(k) -> real], r: below(k)):
+      vec_lincomb(n, k, vs, c, r + 1) = rvec_add(vec_lincomb(n, k, vs, c, r), rvec_scale(c(r), vs(r)))
+
+rvec_add_interchange: LEMMA
+    FORALL (n: posnat, A, B, C, D: vecN(n)):
+      rvec_add(rvec_add(A, B), rvec_add(C, D)) = rvec_add(rvec_add(A, C), rvec_add(B, D))
+
+vec_lincomb_add_coeffs: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c1, c2: [below(k) -> real]):
+        r <= k IMPLIES
+        vec_lincomb(n, k, vs, (LAMBDA (i: below(k)): c1(i) + c2(i)), r) =
+          rvec_add(vec_lincomb(n, k, vs, c1, r), vec_lincomb(n, k, vs, c2, r))
+
+vec_lincomb_scale_coeffs: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c: [below(k) -> real], s: real):
+        r <= k IMPLIES
+        vec_lincomb(n, k, vs, (LAMBDA (i: below(k)): s * c(i)), r) =
+          rvec_scale(s, vec_lincomb(n, k, vs, c, r))
+
+vec_lincomb_zero_coeffs: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)]):
+        r <= k IMPLIES
+        vec_lincomb(n, k, vs, (LAMBDA (i: below(k)): 0), r) = zero_vecN(n)
+
+%-- Span and linear independence ------------------------------------------
+
+in_span?(n: posnat, k: posnat)(vs: [below(k) -> vecN(n)])(w: vecN(n)): bool =
+    EXISTS (c: [below(k) -> real]): vec_lincomb(n, k, vs, c, k) = w
+
+in_span_zero: LEMMA
+    FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)]):
+      in_span?(n, k)(vs)(zero_vecN(n))
+
+linearly_independent?(n: posnat, k: posnat)(vs: [below(k) -> vecN(n)]): bool =
+    FORALL (c: [below(k) -> real]):
+      vec_lincomb(n, k, vs, c, k) = zero_vecN(n) IMPLIES (FORALL (i: below(k)): c(i) = 0)
+
+spans_same_subspace?(n: posnat, k: posnat)(vs1, vs2: [below(k) -> vecN(n)]): bool =
+    FORALL (w: vecN(n)): in_span?(n, k)(vs1)(w) IFF in_span?(n, k)(vs2)(w)
+
+%-- Closure of the span ---------------------------------------------------
+
+% The combination with coefficient 1 at a and 0 elsewhere.
+vec_lincomb_indicator: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], a: below(k)):
+        r <= k IMPLIES
+        vec_lincomb(n, k, vs, (LAMBDA (i: below(k)): IF i = a THEN 1 ELSE 0 ENDIF), r) =
+          (IF a < r THEN vs(a) ELSE zero_vecN(n) ENDIF)
+
+in_span_member: LEMMA
+    FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], a: below(k)):
+      in_span?(n, k)(vs)(vs(a))
+
+in_span_add_scale_closed: LEMMA
+    FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], A, B: vecN(n), s: real):
+      in_span?(n, k)(vs)(A) AND in_span?(n, k)(vs)(B)
+      IMPLIES in_span?(n, k)(vs)(rvec_add(A, rvec_scale(s, B)))
+
+% A linear combination of K vectors in the span of vs is in the span of vs
+% (induction on r with in_span_add_scale_closed).
+in_span_lincomb_closed: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k: posnat, K: posnat, vs: [below(k) -> vecN(n)],
+              ws: [below(K) -> vecN(n)], e: [below(K) -> real]):
+        r <= K AND (FORALL (i: below(K)): in_span?(n, k)(vs)(ws(i)))
+        IMPLIES in_span?(n, k)(vs)(vec_lincomb(n, K, ws, e, r))
+
+span_subset_of_span: LEMMA
+    FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], K: posnat, ws: [below(K) -> vecN(n)]):
+      (FORALL (i: below(K)): in_span?(n, k)(vs)(ws(i)))
+      IMPLIES (FORALL (w: vecN(n)): in_span?(n, K)(ws)(w) IMPLIES in_span?(n, k)(vs)(w))
+
+%-- Prefixes of a family --------------------------------------------------
+
+% vec_lincomb(..., r) depends only on the vectors and coefficients below r.
+vec_lincomb_family_agreement: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, k1: posnat, k2: posnat, vs1: [below(k1) -> vecN(n)], vs2: [below(k2) -> vecN(n)],
+              c1: [below(k1) -> real], c2: [below(k2) -> real]):
+        r <= k1 AND r <= k2 AND (FORALL (i: below(r)): vs1(i) = vs2(i) AND c1(i) = c2(i))
+        IMPLIES vec_lincomb(n, k1, vs1, c1, r) = vec_lincomb(n, k2, vs2, c2, r)
+
+% Terms with zero coefficients do not change the sum.
+vec_lincomb_zero_tail_by_gap: LEMMA
+    FORALL (g: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c: [below(k) -> real], r1: nat):
+        r1 + g <= k AND (FORALL (idx: nat): r1 <= idx AND idx < r1 + g IMPLIES c(idx) = 0)
+        IMPLIES vec_lincomb(n, k, vs, c, r1 + g) = vec_lincomb(n, k, vs, c, r1)
+
+vec_lincomb_zero_tail: LEMMA
+    FORALL (r2: nat):
+      FORALL (n: posnat, k: posnat, vs: [below(k) -> vecN(n)], c: [below(k) -> real], r1: nat):
+        r1 <= r2 AND r2 <= k AND (FORALL (idx: nat): r1 <= idx AND idx < r2 IMPLIES c(idx) = 0)
+        IMPLIES vec_lincomb(n, k, vs, c, r2) = vec_lincomb(n, k, vs, c, r1)
+
+% The span of f(0), ..., f(k-1) lies in the span of f(0), ..., f(k2-1).
+in_span_prefix_extend: LEMMA
+    FORALL (n: posnat, k: posnat, k2: posnat | k <= k2, f: [nat -> vecN(n)], w: vecN(n)):
+      in_span?(n, k)(LAMBDA (i: below(k)): f(i))(w)
+      IMPLIES in_span?(n, k2)(LAMBDA (i: below(k2)): f(i))(w)
+
+%________________________________________________________
+% "I have... set myself the task of constructing the notion of a
+%  multiply extended magnitude out of general notions of magnitude."
+%                                            - Bernhard Riemann
+
+  % ~The End~ %
+END rvec_span_def

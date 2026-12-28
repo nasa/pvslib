@@ -1,0 +1,271 @@
+vector_sequence: THEORY  % Aloha
+%-------------------------------------------------------------------------
+% Sequences of vectors of length n: subsequences, boundedness and
+% convergence (||u(i) - l||^2 -> 0), the equivalence of convergence with
+% convergence of every component, the Bolzano-Weierstrass theorem, and
+% continuity of the dot product along convergent sequences.
+%   Main results: bolzano_weierstrass1, rvec_dot_convergence,
+%                 component_convergence_implies_vecseq_convergence
+%   Proof:        Bolzano-Weierstrass by induction on n, splitting off
+%                 the first component (the real case is from NASALib).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA
+%              Sydney Miller, Salisbury University
+% Created:     Summer 2026
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING real_vector_ops
+IMPORTING analysis@convergence_sequences
+IMPORTING analysis@convergence_ops
+
+%-- Sequences and subsequences --------------------------------------------
+
+vec_seq(n: posnat): TYPE = { s : sequence[vec[real]] | FORALL (i : nat): length(s(i)) = n }
+
+vecseq_extensionality: LEMMA
+    FORALL(n: posnat, V1, V2: vec_seq(n)):
+        (FORALL(i: nat): V1(i) = V2(i)) IMPLIES V1 = V2
+
+% V2 is a subsequence of V: V2(i) = V(s(i)) for a strictly increasing s
+subsequence?(n: posnat)(V:vec_seq(n))(V2:vec_seq(n)): bool =
+    EXISTS(s: {ss: sequence[nat]| strict_increasing?(ss)}):
+        FORALL(i:nat):
+            V2(i) = V(s(i))
+
+strict_increasing?_identity: LEMMA
+    strict_increasing?(LAMBDA (i: nat): i)
+
+increase_seq_fact: LEMMA
+    FORALL(s: {ss: sequence[nat]| strict_increasing?(ss)}):
+        FORALL(i:nat):
+            s(i) >= i
+
+subsequence_identity: LEMMA
+    FORALL(n: posnat, V: vec_seq(n)):
+        subsequence? (n)(V)(V)
+
+%-- Bounded sequences -----------------------------------------------------
+
+bounded_vec_seq?(n:posnat)(vs: vec_seq(n)): bool =
+    EXISTS (M: nonneg_real):
+            FORALL (i: nat):
+                sqr_v(vs(i)) <= M
+
+% Every sequence has a subsequence (a convergent one if it is bounded:
+% bolzano_weierstrass1)
+subsequence_exists: LEMMA
+    FORALL(n: posnat, V1: vec_seq(n)):
+        EXISTS(V2: vec_seq(n)):
+            subsequence?(n)(V1)(V2)
+
+sq_bounded_implies_bounded: LEMMA
+    FORALL (s: sequence[real], M: nonneg_real):
+      (FORALL (i: nat): s(i) * s(i) <= M) IMPLIES
+      (FORALL (i: nat): -sqrt(M) <= s(i) AND s(i) <= sqrt(M))
+
+vecseq_1_to_real_bounds: LEMMA
+    FORALL (V1: vec_seq(1)):
+        LET w = (LAMBDA (i: nat): V1(i)(0)) IN
+          bounded_vec_seq?(1)(V1) IMPLIES
+          (bounded_above?(w) AND bounded_below?(w))
+
+%-- Convergence -----------------------------------------------------------
+
+% u converges to l: ||u(i) - l||^2 -> 0
+convergence?(n: posnat)(u: vec_seq(n), l: vecN(n)) : bool =
+    FORALL (epsilon: posreal) : EXISTS (N: nat) :
+        FORALL (i: nat) : i >= N IMPLIES sqr_v(u(i) - l) < epsilon
+
+% A subsequence of a convergent sequence converges to the same limit
+Convergent_sub_veq_sec: LEMMA
+    FORALL (n: posnat, V1, V2: vec_seq(n), l: vecN(n)):
+        convergence?(n)(V1, l) AND subsequence?(n)(V1)(V2) IMPLIES
+            convergence?(n)(V2, l)
+
+%-- Component sequences ---------------------------------------------------
+
+vecseq_1_to_real: LEMMA
+    FORALL (w: sequence[real]):
+        EXISTS (V1: vec_seq(1)):
+            FORALL (i: nat): V1(i)(0) = w(i)
+
+% The real sequence of the entries V1(i)(0)
+first(V1:vec_seq(1))(i:nat): real = V1(i)(0)
+
+real_to_vecseq_1: LEMMA
+    FORALL(V1: vec_seq(1)):
+        EXISTS(w: sequence[real]):
+            FORALL (i: nat): w(i) = V1(i)(0)
+
+real_to_vec_seq_1(w: sequence[real]): vec_seq(1) =
+      LAMBDA (i: nat): (# length := 1,
+                          seq := LAMBDA (j: below(1)): w(i) #)
+
+% The sequence of the i-th components vs(k)(i)
+vector_value_seq(n: posnat)(vs: vec_seq(n), i: below(n)): sequence [real] =
+    LAMBDA(k: nat): vs(k)(i)
+
+% For n = 1, a convergent subsequence of the real sequence of entries
+% gives a convergent subsequence of V1
+subseq_real_subseq_vecseq1: LEMMA
+    FORALL(V1: vec_seq(1)):
+        LET u = (LAMBDA (i: nat): finseq_appl[real](V1(i))(0))
+        IN (EXISTS(w: sequence[real]): subseq(w, u) AND convergent?(w))
+        IMPLIES
+            EXISTS (V2: vec_seq(1), l: vecN(1)):
+                subsequence?(1)(V1)(V2) AND convergence?(1)(V2, l)
+
+% Convergence implies convergence of every component
+vecseq_convergence_implies_component_convergence: LEMMA
+    FORALL( n: posnat, vs: vec_seq(n), l: vecN(n)):
+        convergence?(n)(vs, l) IMPLIES
+        FORALL(i : below(n)):
+            FORALL (epsilon: posreal) : EXISTS (N: nat) :
+                FORALL (k: nat) : k >= N IMPLIES abs((vector_value_seq(n)(vs, i)(k)) - l(i)) < epsilon
+
+%-- Splitting off the first component -------------------------------------
+
+V_first(n: posnat, V1:vec_seq(n)): sequence[real] =
+    LAMBDA(i: nat): V1(i)(0)
+
+% The vector without its first entry, (V(1), ..., V(n-1))
+vec_vrest_structure(n: posnat, V: vecN(n)): vecN(n - 1) =
+    (# length:= n - 1,
+        seq:= LAMBDA(k: below(n - 1)): at(V, k + 1) #)
+
+vec_vrest_structure: LEMMA
+    FORALL(n: posnat, V: vecN(n), i: below(n - 1) | i >= 0): vec_vrest_structure(n, V)(i) = V(i + 1)
+
+% V is its first entry prepended to the rest
+vec_pullapart: LEMMA
+    FORALL(n: posnat, V: vecN(n + 1)):
+        vec_prepend(n, vec_vrest_structure(n + 1, V), V(0)) = V
+
+vec_vrest_structure_sqr_v_bound: LEMMA
+    FORALL(n: posnat, V: vecN(n + 1)):
+        sqr_v(vec_vrest_structure(n + 1, V)) <= sqr_v(V)
+
+vecseq_pull_Vfirst(n: posnat, vs: vec_seq(n)): sequence[real] = V_first(n, vs)
+
+% The sequence of the vectors without their first entries
+vecseq_pull_Vrest(n: posnat, vs: vec_seq(n + 1)): vec_seq(n) =
+    LAMBDA(i: nat): vec_vrest_structure(n + 1, vs(i))
+
+vecseq_pull_Vrest_bounded: LEMMA
+    FORALL(n: posnat, V: vec_seq(n + 1)):
+        bounded_vec_seq?(n + 1)(V) IMPLIES bounded_vec_seq?(n)(vecseq_pull_Vrest(n, V))
+
+% Prepend w(i) to V(i) for every i
+vecseq_puttogether(n: posnat, V: vec_seq(n), w: sequence[real]): vec_seq(n + 1) =
+    LAMBDA(i: nat): vec_prepend(n, V(i), w(i))
+
+% Component i of the rest is component i + 1 of the sequence
+vector_value_seq_vrest_shift: LEMMA
+    FORALL(n: posnat, vs: vec_seq(n + 1), i: below(n), k: nat):
+        vector_value_seq(n)(vecseq_pull_Vrest(n, vs), i)(k) = vector_value_seq(n + 1)(vs, i + 1)(k)
+
+% Convergence of all components passes to the rest of the sequence
+component_conv_shift: LEMMA
+    FORALL(n: posnat, vs: vec_seq(n + 1), l: vecN(n + 1)):
+        (FORALL(i: below(n + 1)):
+            FORALL(epsilon: posreal): EXISTS(N: nat):
+                FORALL(k: nat): k >= N IMPLIES abs(vector_value_seq(n + 1)(vs, i)(k) - l`seq(i)) < epsilon)
+        IMPLIES
+        (FORALL(i: below(n)):
+            FORALL(epsilon: posreal): EXISTS(N: nat):
+                FORALL(k: nat): k >= N IMPLIES
+                    abs(vector_value_seq(n)(vecseq_pull_Vrest(n, vs), i)(k) - vec_vrest_structure(n + 1, l)`seq(i)) < epsilon)
+
+
+vecseq_real_pullapart: LEMMA
+    FORALL (n: posnat, V1: vec_seq(n + 1)):
+      LET V_first = vecseq_pull_Vfirst(n + 1, V1),
+          V_rest = vecseq_pull_Vrest(n, V1)
+      IN
+        vecseq_puttogether(n, V_rest, V_first) = V1
+
+vecseq_real_puttogether: LEMMA
+      FORALL(n: posnat, V_first: sequence[real], V_rest: vec_seq(n)):
+          LET V_new = vecseq_puttogether(n, V_rest, V_first) IN
+              vecseq_pull_Vfirst(n + 1, V_new) = V_first AND
+              vecseq_pull_Vrest(n, V_new) = V_rest
+
+% If the first components converge and the rests converge, the sequence
+% converges
+vecseq_real_puttogether_convergence: LEMMA
+    FORALL (n: posnat, V_first: sequence[real], V_rest: vec_seq(n), l_first: real, l_rest: vecN(n)):
+        (FORALL(epsilon: posreal): EXISTS (N: nat):
+            FORALL (k: nat) : k >= N IMPLIES abs(V_first(k) - l_first) < epsilon)
+            AND
+            convergence?(n)(V_rest, l_rest) IMPLIES
+            EXISTS(V_new: vec_seq(n + 1)):
+                (LET V_new = vecseq_puttogether(n, V_rest, V_first),
+                     l_new = vec_prepend(n, l_rest, l_first)
+                IN convergence?(n + 1)(V_new, l_new))
+
+% The converse of vecseq_convergence_implies_component_convergence
+component_convergence_implies_vecseq_convergence: LEMMA
+        FORALL (n: posnat, vs: vec_seq(n), l: vecN(n)):
+            (FORALL(i: below(n)):
+                FORALL (epsilon: posreal): EXISTS (N: nat):
+                    FORALL (k: nat): k >= N IMPLIES abs(vector_value_seq(n)(vs, i)(k) - l(i)) < epsilon)
+            IMPLIES
+
+            convergence?(n)(vs, l)
+
+%-- Bolzano-Weierstrass ---------------------------------------------------
+
+% Every bounded sequence has a convergent subsequence
+bolzano_weierstrass1: LEMMA
+    FORALL(n: posnat, V1: vec_seq(n)):
+        bounded_vec_seq?(n)(V1) IMPLIES
+        EXISTS(V2: vec_seq(n), l: vecN(n)):
+            subsequence?(n)(V1)(V2) AND convergence?(n)(V2, l)
+
+%-- Continuity of the dot product -----------------------------------------
+
+convergence_vrest: LEMMA
+    FORALL(n: posnat, V: vec_seq(n + 1), L: vecN(n + 1)):
+        convergence?(n + 1)(V, L) IMPLIES
+        convergence?(n)(vecseq_pull_Vrest(n, V), vec_vrest_structure(n + 1, L))
+
+% Convergence of component i, in the form convergence(s, l) of NASALib
+component_convergence_folded: LEMMA
+    FORALL(n: posnat, V: vec_seq(n), L: vecN(n), i: below(n)):
+        convergence?(n)(V, L) IMPLIES
+        convergence(LAMBDA(k: nat): V(k)`seq(i), L`seq(i))
+
+rvec_dot_split: LEMMA
+    FORALL(n: posnat, V, W: vec_seq(n + 1), m: nat):
+        rvec_dot(V(m), W(m)) =
+            V(m)`seq(0) * W(m)`seq(0) + rvec_dot(vecseq_pull_Vrest(n, V)(m), vecseq_pull_Vrest(n, W)(m))
+
+% If V -> L and W -> M then V(m) . W(m) -> L . M (induction on n)
+rvec_dot_convergence: LEMMA
+    FORALL(n: posnat, V, W: vec_seq(n), L, M: vecN(n)):
+        convergence?(n)(V, L) AND convergence?(n)(W, M) IMPLIES
+        convergence(LAMBDA(m: nat): rvec_dot(V(m), W(m)), rvec_dot(L, M))
+
+%-- Perturbation of a convergent sequence ---------------------------------
+
+convergence_const_vec: LEMMA
+    FORALL(n: posnat, c: vecN(n)):
+        convergence?(n)(LAMBDA(k: nat): c, c)
+
+% If U -> L and ||D(k)||^2 -> 0 then U + D -> L (by sqr_v_add_bound)
+convergence_perturb: LEMMA
+    FORALL(n: posnat, U: vec_seq(n), L: vecN(n), D: vec_seq(n)):
+        convergence?(n)(U, L) AND convergence(LAMBDA(k: nat): sqr_v(D(k)), 0) IMPLIES
+        convergence?(n)(LAMBDA(k: nat): U(k) + D(k), L)
+
+%________________________________________________________
+% "The first impulse came from the consideration of negatives in
+%  geometry; I was accustomed to viewing the distances AB and BA as
+%  opposite magnitudes."
+%                                           - Hermann Grassmann
+
+  % ~The End~ %
+  END vector_sequence

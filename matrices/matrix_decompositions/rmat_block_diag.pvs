@@ -1,0 +1,116 @@
+rmat_block_diag: THEORY  % Hej
+%-------------------------------------------------------------------------
+% The block diagonal matrix blkdiag_corner(c, M) = [c 0; 0 M] for a scalar
+% c and a k1 x k2 matrix M.  Its transpose is [c 0; 0 M^T], products
+% multiply blockwise, [c1 0; 0 M1] [c2 0; 0 M2] = [c1 c2 0; 0 M1 M2], and
+% it is orthogonal (rectangular diagonal with nonnegative entries) when M
+% is, with c = 1 (c >= 0).
+%   Main results: blkdiag_corner_mult, blkdiag_corner_orthogonal
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/23/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_classes
+IMPORTING rmat_mult_assoc
+
+%-- Definition ------------------------------------------------------------
+
+blkdiag_corner(c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0): rmat =
+    makematrix(nrows(M) + 1, ncols(M) + 1,
+      LAMBDA (i: below(nrows(M) + 1))(j: below(ncols(M) + 1)):
+        IF i = 0 THEN (IF j = 0 THEN c ELSE 0 ENDIF)
+        ELSE (IF j = 0 THEN 0 ELSE at(M, i - 1, j - 1) ENDIF)
+        ENDIF)
+
+%-- Dimensions, entries, rows and columns ---------------------------------
+
+nrows_blkdiag_corner: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0):
+      nrows(blkdiag_corner(c, M)) = nrows(M) + 1
+
+ncols_blkdiag_corner: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0):
+      ncols(blkdiag_corner(c, M)) = ncols(M) + 1
+
+at_blkdiag_corner: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0,
+            i: below(nrows(M) + 1), j: below(ncols(M) + 1)):
+      at(blkdiag_corner(c, M), i, j) =
+        (IF i = 0 THEN (IF j = 0 THEN c ELSE 0 ENDIF) ELSE (IF j = 0 THEN 0 ELSE at(M, i - 1, j - 1) ENDIF) ENDIF)
+
+% Rows and columns are vectors with one entry prepended (vec_prepend).
+row_blkdiag_corner_0: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0):
+      row(blkdiag_corner(c, M), 0) = vec_prepend(ncols(M), zero_vecN(ncols(M)), c)
+
+row_blkdiag_corner_succ: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0, i: below(nrows(M))):
+      row(blkdiag_corner(c, M), i + 1) = vec_prepend(ncols(M), row(M, i), 0)
+
+col_blkdiag_corner_0: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0):
+      col(blkdiag_corner(c, M), 0) = vec_prepend(nrows(M), zero_vecN(nrows(M)), c)
+
+col_blkdiag_corner_succ: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0, j: below(ncols(M))):
+      col(blkdiag_corner(c, M), j + 1) = vec_prepend(nrows(M), col(M, j), 0)
+
+%-- Transpose and product -------------------------------------------------
+
+blkdiag_corner_transpose: LEMMA
+    FORALL (c: real, M: rmat | nrows(M) > 0 AND ncols(M) > 0):
+      rmat_transpose(blkdiag_corner(c, M)) = blkdiag_corner(c, rmat_transpose(M))
+
+blkdiag_corner_mult_entry: LEMMA
+    FORALL (c1, c2: real, M1: rmat | nrows(M1) > 0 AND ncols(M1) > 0,
+            M2: rmat | nrows(M2) > 0 AND ncols(M2) > 0 AND ncols(M1) = nrows(M2),
+            i: below(nrows(M1) + 1), j: below(ncols(M2) + 1)):
+      rvec_dot(row(blkdiag_corner(c1, M1), i), col(blkdiag_corner(c2, M2), j)) =
+        (IF i = 0 THEN (IF j = 0 THEN c1 * c2 ELSE 0 ENDIF)
+         ELSE (IF j = 0 THEN 0 ELSE rvec_dot(row(M1, i - 1), col(M2, j - 1)) ENDIF)
+         ENDIF)
+
+blkdiag_corner_mult: LEMMA
+    FORALL (c1, c2: real, M1: rmat | nrows(M1) > 0 AND ncols(M1) > 0,
+            M2: rmat | nrows(M2) > 0 AND ncols(M2) > 0 AND ncols(M1) = nrows(M2)):
+      rmat_mult(blkdiag_corner(c1, M1), blkdiag_corner(c2, M2)) =
+        blkdiag_corner(c1 * c2, rmat_mult(M1, M2))
+
+%-- Identity and orthogonal matrices --------------------------------------
+
+blkdiag_corner_identity: LEMMA
+    FORALL (k: posnat): blkdiag_corner(1, identity_matrix(k)) = identity_matrix(k + 1)
+
+blkdiag_corner_orthogonal: LEMMA
+    FORALL (M: rmat | nrows(M) > 0 AND ncols(M) > 0 AND is_orthogonal?(M)):
+      is_orthogonal?(blkdiag_corner(1, M))
+
+%-- Rectangular diagonal matrices -----------------------------------------
+
+% M (m x n, not necessarily square) has zero entries off the diagonal.
+is_rect_diagonal?(M: rmat): bool =
+    FORALL (i: below(nrows(M)), j: below(ncols(M))): i /= j IMPLIES at(M, i, j) = 0
+
+rect_diagonal_nonneg?(M: rmat): bool =
+    is_rect_diagonal?(M) AND (FORALL (i: below(nrows(M)), j: below(ncols(M))): i = j IMPLIES at(M, i, j) >= 0)
+
+blkdiag_corner_rect_diagonal_nonneg: LEMMA
+    FORALL (c: nonneg_real, M: rmat | nrows(M) > 0 AND ncols(M) > 0 AND rect_diagonal_nonneg?(M)):
+      rect_diagonal_nonneg?(blkdiag_corner(c, M))
+
+rect_diagonal_symmetric: LEMMA
+    FORALL (M: rmat | nrows(M) = ncols(M) AND rect_diagonal_nonneg?(M)): rmat_transpose(M) = M
+
+%________________________________________________________
+% "The human understanding is of its own nature prone to suppose the
+%  existence of more order and regularity in the world than it
+%  finds."
+%                                               - Francis Bacon
+
+  % ~The End~ %
+END rmat_block_diag

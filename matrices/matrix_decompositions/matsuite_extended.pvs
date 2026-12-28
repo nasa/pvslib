@@ -1,0 +1,193 @@
+matsuite_extended: THEORY  % Jambo
+%-------------------------------------------------------------------------
+% The matrix gallery, after the test matrices of MATLAB, with indices from
+% 0: constant, Pascal, Toeplitz, Hankel, circulant, Jordan, companion and
+% triangular matrices of ones, the minij, Lehmer, KMS, Frank, Moler and
+% Wilkinson matrices and the 3 x 3 magic square, each with its entry lemma
+% and its symmetry or triangularity, for use with the strategy matsuite.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING matsuite_special
+IMPORTING rmat_rotations_reflections
+IMPORTING triangular_solve
+
+%-- Constant and identity -------------------------------------------------
+
+eye(n: posnat): square_mat(n) = identity_matrix(n)
+
+const_mat(m: posnat, n: posnat, c: real): matMN(m, n) =
+    makematrix(m, n, LAMBDA (i: below(m))(j: below(n)): c)
+
+entry_eye: LEMMA FORALL (n: posnat, i, j: below(n)): at(eye(n), i, j) = (IF i = j THEN 1 ELSE 0 ENDIF)
+
+entry_const_mat: LEMMA
+    FORALL (m: posnat, n: posnat, c: real, i: below(m), j: below(n)): at(const_mat(m, n, c), i, j) = c
+
+%-- Pascal ----------------------------------------------------------------
+
+% P(i, j) = P(i - 1, j) + P(i, j - 1), the binomial coefficient C(i + j, i).
+pascal_entry(i: nat, j: nat): RECURSIVE posnat =
+    IF i = 0 OR j = 0 THEN 1 ELSE pascal_entry(i - 1, j) + pascal_entry(i, j - 1) ENDIF
+  MEASURE i + j
+
+pascal_mat(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): pascal_entry(i, j))
+
+entry_pascal_mat: LEMMA FORALL (n: posnat, i, j: below(n)): at(pascal_mat(n), i, j) = pascal_entry(i, j)
+
+pascal_entry_symmetric: LEMMA FORALL (s: nat): FORALL (i, j: nat): i + j = s IMPLIES pascal_entry(i, j) = pascal_entry(j, i)
+
+pascal_mat_is_symmetric: LEMMA FORALL (n: posnat): is_symmetric?(pascal_mat(n))
+
+pascal_mat_3: LEMMA
+    pascal_mat(3) = makematrix(3, 3, [: [: 1, 1, 1 :], [: 1, 2, 3 :], [: 1, 3, 6 :] :])
+
+%-- Toeplitz, Hankel, circulant -------------------------------------------
+
+% Constant diagonals: c on and below the diagonal, r above it.
+toeplitz_mat(n: posnat)(c: rvecN(n), r: rvecN(n)): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i >= j THEN at(c, i - j) ELSE at(r, j - i) ENDIF)
+
+% Constant anti-diagonals, H(i, j) = c(i + j); the last entry of c is unused.
+hankel_mat(n: posnat)(c: rvecN(2 * n)): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): at(c, i + j))
+
+% Each row is the previous one shifted to the right.
+circulant_mat(n: posnat)(c: rvecN(n)): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF j >= i THEN at(c, j - i) ELSE at(c, j - i + n) ENDIF)
+
+entry_toeplitz_mat: LEMMA
+    FORALL (n: posnat, c, r: rvecN(n), i, j: below(n)):
+      at(toeplitz_mat(n)(c, r), i, j) = (IF i >= j THEN at(c, i - j) ELSE at(r, j - i) ENDIF)
+
+entry_hankel_mat: LEMMA
+    FORALL (n: posnat, c: rvecN(2 * n), i, j: below(n)): at(hankel_mat(n)(c), i, j) = at(c, i + j)
+
+entry_circulant_mat: LEMMA
+    FORALL (n: posnat, c: rvecN(n), i, j: below(n)):
+      at(circulant_mat(n)(c), i, j) = (IF j >= i THEN at(c, j - i) ELSE at(c, j - i + n) ENDIF)
+
+hankel_mat_is_symmetric: LEMMA FORALL (n: posnat, c: rvecN(2 * n)): is_symmetric?(hankel_mat(n)(c))
+
+toeplitz_mat_symmetric: LEMMA FORALL (n: posnat, c: rvecN(n)): is_symmetric?(toeplitz_mat(n)(c, c))
+
+%-- Jordan block, companion, triangular ones ------------------------------
+
+jordan_block(n: posnat, lam: real): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i = j THEN lam ELSIF j = i + 1 THEN 1 ELSE 0 ENDIF)
+
+% First row -a, ones on the subdiagonal.
+companion_mat(n: posnat)(a: rvecN(n)): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i = 0 THEN -at(a, j) ELSIF i = j + 1 THEN 1 ELSE 0 ENDIF)
+
+upper_ones(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i <= j THEN 1 ELSE 0 ENDIF)
+
+lower_ones(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i >= j THEN 1 ELSE 0 ENDIF)
+
+entry_jordan_block: LEMMA
+    FORALL (n: posnat, lam: real, i, j: below(n)):
+      at(jordan_block(n, lam), i, j) = (IF i = j THEN lam ELSIF j = i + 1 THEN 1 ELSE 0 ENDIF)
+
+entry_companion_mat: LEMMA
+    FORALL (n: posnat, a: rvecN(n), i, j: below(n)):
+      at(companion_mat(n)(a), i, j) = (IF i = 0 THEN -at(a, j) ELSIF i = j + 1 THEN 1 ELSE 0 ENDIF)
+
+jordan_block_is_upper_triangular: LEMMA FORALL (n: posnat, lam: real): is_upper_triangular?(jordan_block(n, lam))
+
+upper_ones_is_upper_triangular: LEMMA FORALL (n: posnat): is_upper_triangular?(upper_ones(n))
+
+lower_ones_is_lower_triangular: LEMMA FORALL (n: posnat): is_lower_triangular?(lower_ones(n))
+
+lower_ones_transpose: LEMMA FORALL (n: posnat): rmat_transpose(lower_ones(n)) = upper_ones(n)
+
+%-- Classical test matrices -----------------------------------------------
+
+minij_mat(n: posnat): square_mat(n) = makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): min(i, j) + 1)
+
+lehmer_mat(n: posnat): square_mat(n) = makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): (min(i, j) + 1) / (max(i, j) + 1))
+
+% Kac-Murdock-Szego: rho^|i - j|.
+kms_mat(n: posnat, rho: real): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): rho ^ (IF i >= j THEN i - j ELSE j - i ENDIF))
+
+% Frank's upper Hessenberg matrix, with ill-conditioned eigenvalues.
+frank_mat(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i > j + 1 THEN 0 ELSE n - max(i, j) ENDIF)
+
+% Moler's matrix U^T U, U unit upper triangular with -1 above the diagonal.
+moler_mat(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)): IF i = j THEN i + 1 ELSE min(i, j) - 1 ENDIF)
+
+% Wilkinson's W(n): |i - (n - 1)/2| on the diagonal and ones beside it; its
+% largest eigenvalues come in nearly equal pairs.
+wilkinson_mat(n: posnat): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)):
+      IF i = j THEN abs(i - (n - 1) / 2) ELSIF i = j + 1 OR j = i + 1 THEN 1 ELSE 0 ENDIF)
+
+magic3: square_mat(3) =
+    makematrix(3, 3, [: [: 8, 1, 6 :], [: 3, 5, 7 :], [: 4, 9, 2 :] :])
+
+entry_minij_mat: LEMMA FORALL (n: posnat, i, j: below(n)): at(minij_mat(n), i, j) = min(i, j) + 1
+
+entry_lehmer_mat: LEMMA FORALL (n: posnat, i, j: below(n)): at(lehmer_mat(n), i, j) = (min(i, j) + 1) / (max(i, j) + 1)
+
+entry_kms_mat: LEMMA
+    FORALL (n: posnat, rho: real, i, j: below(n)):
+      at(kms_mat(n, rho), i, j) = rho ^ (IF i >= j THEN i - j ELSE j - i ENDIF)
+
+entry_frank_mat: LEMMA
+    FORALL (n: posnat, i, j: below(n)): at(frank_mat(n), i, j) = (IF i > j + 1 THEN 0 ELSE n - max(i, j) ENDIF)
+
+entry_moler_mat: LEMMA
+    FORALL (n: posnat, i, j: below(n)): at(moler_mat(n), i, j) = (IF i = j THEN i + 1 ELSE min(i, j) - 1 ENDIF)
+
+entry_wilkinson_mat: LEMMA
+    FORALL (n: posnat, i, j: below(n)):
+      at(wilkinson_mat(n), i, j) =
+        (IF i = j THEN abs(i - (n - 1) / 2) ELSIF i = j + 1 OR j = i + 1 THEN 1 ELSE 0 ENDIF)
+
+minij_mat_is_symmetric: LEMMA FORALL (n: posnat): is_symmetric?(minij_mat(n))
+lehmer_mat_is_symmetric: LEMMA FORALL (n: posnat): is_symmetric?(lehmer_mat(n))
+kms_mat_is_symmetric: LEMMA FORALL (n: posnat, rho: real): is_symmetric?(kms_mat(n, rho))
+moler_mat_is_symmetric: LEMMA FORALL (n: posnat): is_symmetric?(moler_mat(n))
+wilkinson_mat_is_symmetric: LEMMA FORALL (n: posnat): is_symmetric?(wilkinson_mat(n))
+
+% W(n) is tridiagonal with ones beside the diagonal, and symmetric about the
+% anti-diagonal.
+wilkinson_mat_tridiag: LEMMA
+    FORALL (n: posnat | n > 1):
+      wilkinson_mat(n) =
+        tridiag_mat(n)(makevec(n - 1, LAMBDA (k: below(n - 1)): 1),
+                       makevec(n, LAMBDA (i: below(n)): abs(i - (n - 1) / 2)),
+                       makevec(n - 1, LAMBDA (k: below(n - 1)): 1))
+
+wilkinson_mat_persymmetric: LEMMA
+    FORALL (n: posnat, i, j: below(n)):
+      at(wilkinson_mat(n), i, j) = at(wilkinson_mat(n), n - 1 - j, n - 1 - i)
+
+minij_mat_3: LEMMA
+    minij_mat(3) = rmat_mult(lower_ones(3), upper_ones(3))
+
+% Every row and every column of the magic square sums to 15.
+magic3_row_sums: LEMMA
+    rmat_vec_mult(magic3, makevec(3, LAMBDA (i: below(3)): 1)) = makevec(3, LAMBDA (i: below(3)): 15)
+
+magic3_col_sums: LEMMA
+    rmat_vec_mult(rmat_transpose(magic3), makevec(3, LAMBDA (i: below(3)): 1)) = makevec(3, LAMBDA (i: below(3)): 15)
+
+%________________________________________________________
+% "Keep computations to the lowest level of the multiplication
+%  table."
+%                                               - David Hilbert
+
+  % ~The End~ %
+  END matsuite_extended

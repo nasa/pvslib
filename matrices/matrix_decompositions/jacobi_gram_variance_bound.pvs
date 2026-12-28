@@ -1,0 +1,102 @@
+jacobi_gram_variance_bound[n: posnat]: THEORY  % Salut
+%-------------------------------------------------------------------------
+% Off-diagonal entries of H = X^T Lam X for X orthogonal (X X^T = I and
+% X^T X = I) and Lam diagonal with nonnegative entries. The sum of H_ij^2
+% over j /= i is the variance sum_k (Lam_kk - H_ii)^2 X_ki^2 of the Lam_kk
+% under the weights X_ki^2. By Chebyshev's inequality the weight on the
+% indices k with |Lam_kk - H_ii| >= gam is at most that sum over gam^2.
+%   Main results: variance_identity, chebyshev_tail_bound
+%   Proof:       (H^2)_ii = sum_j H_ij^2 (H symmetric) and
+%                (H^2)_ii = sum_k Lam_kk^2 X_ki^2 (X X^T = I).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/29/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_gram_diagonal_rayleigh_bound[n]
+IMPORTING sigma_below[n]
+
+%-- Diagonal matrices -----------------------------------------------------
+
+col_rect_diagonal: LEMMA
+    FORALL (Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), k: below(n)):
+      col(Lam, k) = rvec_scale(at(Lam, k, k), std_basis(n)(k))
+
+rect_diagonal_mult_left_entry: LEMMA
+    FORALL (D: square_mat(n) | rect_diagonal_nonneg?(D), M: square_mat(n), i, j: below(n)):
+      at(rmat_mult(D, M), i, j) = at(D, i, i) * at(M, i, j)
+
+rect_diagonal_mult_right_entry: LEMMA
+    FORALL (D: square_mat(n) | rect_diagonal_nonneg?(D), M: square_mat(n), i, j: below(n)):
+      at(rmat_mult(M, D), i, j) = at(M, i, j) * at(D, j, j)
+
+rect_diagonal_nonneg_sq: LEMMA
+    FORALL (Lam: square_mat(n) | rect_diagonal_nonneg?(Lam)):
+      rect_diagonal_nonneg?(rmat_mult(Lam, Lam))
+
+diag_entry_rmat_mult_Lam_Lam: LEMMA
+    FORALL (Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), k: below(n)):
+      at(rmat_mult(Lam, Lam), k, k) = sq(at(Lam, k, k))
+
+%-- The square of H -------------------------------------------------------
+
+H_symmetric: LEMMA
+    FORALL (X: square_mat(n), Lam: square_mat(n) | rect_diagonal_nonneg?(Lam)):
+      rmat_transpose(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X))
+        = rmat_mult(rmat_mult(rmat_transpose(X), Lam), X)
+
+H_squared_row_sum: LEMMA
+    FORALL (X: square_mat(n), Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), i: below(n)):
+      at(rmat_mult(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X),
+                   rmat_mult(rmat_mult(rmat_transpose(X), Lam), X)), i, i)
+        = sigma(0, n - 1, (LAMBDA (j: below(n)): sq(at(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X), i, j))))
+
+H_squared_diag_entry: LEMMA
+    FORALL (X: square_mat(n) | rmat_mult(X, rmat_transpose(X)) = identity_matrix(n),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), i: below(n)):
+      at(rmat_mult(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X),
+                   rmat_mult(rmat_mult(rmat_transpose(X), Lam), X)), i, i)
+        = sigma(0, n - 1, (LAMBDA (k: below(n)): sq(at(Lam, k, k)) * sq(at(X, k, i))))
+
+%-- Variance and tail bound -----------------------------------------------
+
+% Sum of H_ij^2 over j /= i.
+off_diag_row_H(X: square_mat(n), Lam: square_mat(n) | rect_diagonal_nonneg?(Lam))(i: below(n)): real =
+    sigma(0, n - 1,
+      (LAMBDA (j: below(n)):
+         IF j = i THEN 0
+         ELSE sq(at(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X), i, j))
+         ENDIF))
+
+variance_identity: LEMMA
+    FORALL (X: square_mat(n) | rmat_mult(X, rmat_transpose(X)) = identity_matrix(n) AND
+                                rmat_mult(rmat_transpose(X), X) = identity_matrix(n),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), i: below(n)):
+      off_diag_row_H(X, Lam)(i)
+        = sigma(0, n - 1,
+            (LAMBDA (k: below(n)):
+               sq(at(Lam, k, k) - at(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X), i, i)) * sq(at(X, k, i))))
+
+chebyshev_tail_bound: LEMMA
+    FORALL (X: square_mat(n) | rmat_mult(X, rmat_transpose(X)) = identity_matrix(n) AND
+                                rmat_mult(rmat_transpose(X), X) = identity_matrix(n),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam), i: below(n), gam: posreal):
+      sigma(0, n - 1,
+        (LAMBDA (k: below(n)):
+           IF abs(at(Lam, k, k) - at(rmat_mult(rmat_mult(rmat_transpose(X), Lam), X), i, i)) >= gam
+             THEN sq(at(X, k, i))
+             ELSE 0
+           ENDIF))
+        <= off_diag_row_H(X, Lam)(i) / sq(gam)
+
+%________________________________________________________
+% "I have found an expression which very nearly approximates to the
+%  real result, the error being negligible."
+%                                         - Srinivasa Ramanujan
+
+  % ~The End~ %
+  END jacobi_gram_variance_bound

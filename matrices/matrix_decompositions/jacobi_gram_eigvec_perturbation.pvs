@@ -1,0 +1,126 @@
+jacobi_gram_eigvec_perturbation[n: posnat]: THEORY  % Aloha
+%-------------------------------------------------------------------------
+% An entrywise eigenvector bound. Let W be orthogonal with
+% M col(W,j) = alphatilde(j) col(W,j) for all j. Then W_ij (alphatilde(j)
+% - M_ii) = sum over k /= i of M_ik W_kj, and by Parseval
+% sum_j W_ij^2 (alphatilde(j) - M_ii)^2 = off_diag_row(M, i). Hence the
+% weight of row i of W on a set Q of indices j with |alphatilde(j) - M_ii|
+% >= gam is at most off_diag_row(M, i) / gam^2.
+%   Main results: eigvec_entry_relation, key_sq_sigma_identity,
+%                 eigvec_perturbation_row_bound
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/29/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rvec_dot_sigma[n]
+IMPORTING real_matrix_ops
+IMPORTING real_vector_ops
+IMPORTING rmat_vec_mult_assoc
+IMPORTING rvec_dot_adjoint
+IMPORTING rmat_classes
+IMPORTING sigma_below[n]
+
+%-- Sums and Parseval -----------------------------------------------------
+
+rvec_dot_self_sigma: LEMMA
+    FORALL (u: rvecN(n)):
+      rvec_dot(u, u) = sigma(0, n - 1, (LAMBDA (k: below(n)): sq(at(u, k))))
+
+parseval_orthogonal: LEMMA
+    FORALL (W: square_mat(n) | rmat_mult(W, rmat_transpose(W)) = identity_matrix(n) AND
+                                rmat_mult(rmat_transpose(W), W) = identity_matrix(n),
+            u: rvecN(n)):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): sq(rvec_dot(u, col(W, j))))) = rvec_dot(u, u)
+
+row_col_dot_sigma: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), i: below(n), j: below(n)):
+      rvec_dot(row(M, i), col(W, j)) = sigma(0, n - 1, (LAMBDA (k: below(n)): at(M, i, k) * at(W, k, j)))
+
+restricted_sum_with: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), i: below(n), j: below(n)):
+      (LAMBDA (k: below(n)): IF k = i THEN 0 ELSE at(M, i, k) * at(W, k, j) ENDIF)
+        = (LAMBDA (k: below(n)): at(M, i, k) * at(W, k, j)) WITH [i := 0]
+
+%-- Entrywise identity ----------------------------------------------------
+
+eigvec_entry_relation: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), alphatilde: [below(n) -> real],
+            i: below(n), j: below(n) | rmat_vec_mult(M, col(W, j)) = rvec_scale(alphatilde(j), col(W, j))):
+      at(W, i, j) * (alphatilde(j) - at(M, i, i))
+        = sigma(0, n - 1, (LAMBDA (k: below(n)): IF k = i THEN 0 ELSE at(M, i, k) * at(W, k, j) ENDIF))
+
+%-- Row i without its diagonal entry --------------------------------------
+
+% Sum of M_ik^2 over k /= i.
+off_diag_row(M: square_mat(n), i: below(n)): real =
+    sigma(0, n - 1, (LAMBDA (k: below(n)): IF k = i THEN 0 ELSE sq(at(M, i, k)) ENDIF))
+
+row_self_dot_sigma: LEMMA
+    FORALL (M: square_mat(n), i: below(n)):
+      rvec_dot(row(M, i), row(M, i)) = sigma(0, n - 1, (LAMBDA (k: below(n)): sq(at(M, i, k))))
+
+row_self_entry: LEMMA
+    FORALL (M: square_mat(n), i: below(n)): at(row(M, i), i) = at(M, i, i)
+
+off_diag_row_with: LEMMA
+    FORALL (M: square_mat(n), i: below(n)):
+      (LAMBDA (k: below(n)): IF k = i THEN 0 ELSE sq(at(M, i, k)) ENDIF)
+        = (LAMBDA (k: below(n)): sq(at(M, i, k))) WITH [i := 0]
+
+row_zero_diag_sq_len: LEMMA
+    FORALL (M: square_mat(n), i: below(n)):
+      rvec_dot(row(M, i) - rvec_scale(at(M, i, i), std_basis(n)(i)),
+               row(M, i) - rvec_scale(at(M, i, i), std_basis(n)(i)))
+        = off_diag_row(M, i)
+
+row_zero_diag_dot: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), i: below(n), j: below(n)):
+      rvec_dot(row(M, i) - rvec_scale(at(M, i, i), std_basis(n)(i)), col(W, j))
+        = sigma(0, n - 1, (LAMBDA (k: below(n)): IF k = i THEN 0 ELSE at(M, i, k) * at(W, k, j) ENDIF))
+
+key_col_identity: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), alphatilde: [below(n) -> real],
+            i: below(n), j: below(n) | rmat_vec_mult(M, col(W, j)) = rvec_scale(alphatilde(j), col(W, j))):
+      rvec_dot(row(M, i) - rvec_scale(at(M, i, i), std_basis(n)(i)), col(W, j))
+        = at(W, i, j) * (alphatilde(j) - at(M, i, i))
+
+%-- Main theorem ----------------------------------------------------------
+
+key_sq_pointwise: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n), alphatilde: [below(n) -> real], i: below(n) |
+            FORALL (j: below(n)): rmat_vec_mult(M, col(W, j)) = rvec_scale(alphatilde(j), col(W, j))):
+      FORALL (j: below(n)):
+        sq(rvec_dot(row(M, i) - rvec_scale(at(M, i, i), std_basis(n)(i)), col(W, j)))
+          = sq(at(W, i, j)) * sq(alphatilde(j) - at(M, i, i))
+
+key_sq_sigma_identity: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n) | rmat_mult(W, rmat_transpose(W)) = identity_matrix(n) AND
+                                                  rmat_mult(rmat_transpose(W), W) = identity_matrix(n),
+            alphatilde: [below(n) -> real], i: below(n) |
+            FORALL (j: below(n)): rmat_vec_mult(M, col(W, j)) = rvec_scale(alphatilde(j), col(W, j))):
+      sigma(0, n - 1, (LAMBDA (j: below(n)): sq(at(W, i, j)) * sq(alphatilde(j) - at(M, i, i))))
+        = off_diag_row(M, i)
+
+eigvec_perturbation_row_bound: LEMMA
+    FORALL (M: square_mat(n), W: square_mat(n) | rmat_mult(W, rmat_transpose(W)) = identity_matrix(n) AND
+                                                  rmat_mult(rmat_transpose(W), W) = identity_matrix(n),
+            alphatilde: [below(n) -> real], i: below(n), Q: [below(n) -> bool], gam: posreal):
+      (FORALL (j: below(n)): rmat_vec_mult(M, col(W, j)) = rvec_scale(alphatilde(j), col(W, j))) AND
+      (FORALL (j: below(n)): Q(j) IMPLIES abs(alphatilde(j) - at(M, i, i)) >= gam)
+      IMPLIES
+      sigma(0, n - 1, (LAMBDA (j: below(n)): IF Q(j) THEN sq(at(W, i, j)) ELSE 0 ENDIF))
+        <= off_diag_row(M, i) / sq(gam)
+
+%________________________________________________________
+% "It is the simple hypotheses of which one must be most wary;
+%  because these are the ones that have the most chances of passing
+%  unnoticed."
+%                                              - Henri Poincaré
+
+  % ~The End~ %
+END jacobi_gram_eigvec_perturbation

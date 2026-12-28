@@ -1,0 +1,158 @@
+pseudo_inverse[m, n: posnat]: THEORY  % Aloha
+%-------------------------------------------------------------------------
+% The Moore-Penrose pseudo-inverse of an m x n matrix A. For a thin SVD
+% A = U S V^T, P = V S^+ U^T (pinv_svd), with S^+ = pinv_diag(S) the
+% reciprocals of the nonzero diagonal entries, satisfies A P A = A,
+% P A P = P, (A P)^T = A P and (P A)^T = P A. The Moore-Penrose inverse is
+% unique, and for full column rank it is (A^T A)^-1 A^T (pinv_normal).
+%   Main results: pinv_svd_moore_penrose, pseudo_inverse_exists,
+%                 moore_penrose_unique, pinv_normal_eq_pinv_svd
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/05/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING least_squares[m, n]
+IMPORTING svd_existence_two_sided
+IMPORTING jacobi_gram_diagonal_rayleigh_bound[n]
+IMPORTING jacobi_gram_variance_bound[n]
+IMPORTING jacobi_gram_svd_convex_combo[n]
+
+%-- The Moore-Penrose conditions ------------------------------------------
+
+% The n x m matrices.
+pinvmat: TYPE = {P: rmat | nrows(P) = n AND ncols(P) = m}
+
+moore_penrose?(A: lsmat, P: pinvmat): bool =
+    rmat_mult(rmat_mult(A, P), A) = A AND
+    rmat_mult(rmat_mult(P, A), P) = P AND
+    rmat_transpose(rmat_mult(A, P)) = rmat_mult(A, P) AND
+    rmat_transpose(rmat_mult(P, A)) = rmat_mult(P, A)
+
+%-- Diagonal algebra ------------------------------------------------------
+
+pinv_diag(S: square_mat(n) | rect_diagonal_nonneg?(S)): square_mat(n) =
+    makematrix(n, n, (LAMBDA (i: below(n))(j: below(n)):
+      IF i = j AND at(S, i, i) /= 0 THEN 1 / at(S, i, i) ELSE 0 ENDIF))
+
+entry_pinv_diag: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S), i, j: below(n)):
+      at(pinv_diag(S), i, j) = IF i = j AND at(S, i, i) /= 0 THEN 1 / at(S, i, i) ELSE 0 ENDIF
+
+pinv_diag_rect_diagonal_nonneg: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S)): rect_diagonal_nonneg?(pinv_diag(S))
+
+pinv_diag_sandwich: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S)):
+      rmat_mult(rmat_mult(S, pinv_diag(S)), S) = S
+
+pinv_diag_sandwich2: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S)):
+      rmat_mult(rmat_mult(pinv_diag(S), S), pinv_diag(S)) = pinv_diag(S)
+
+pinv_diag_commute: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S)):
+      rmat_mult(S, pinv_diag(S)) = rmat_mult(pinv_diag(S), S)
+
+pinv_diag_product_symmetric: LEMMA
+    FORALL (S: square_mat(n) | rect_diagonal_nonneg?(S)):
+      rmat_transpose(rmat_mult(S, pinv_diag(S))) = rmat_mult(S, pinv_diag(S))
+
+%-- The pseudo-inverse from an SVD ----------------------------------------
+
+% The factors of a thin SVD: U^T U = I, S >= 0 diagonal, V orthogonal.
+svdU: TYPE = {U: rmat | nrows(U) = m AND ncols(U) = n AND is_orthonormal_cols?(U)}
+svdS: TYPE = {S: rmat | nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S)}
+svdV: TYPE = {V: rmat | nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+                        rmat_mult(rmat_transpose(V), V) = identity_matrix(n)}
+
+pinv_svd(U: svdU, S: svdS, V: svdV): pinvmat =
+    rmat_mult(rmat_mult(V, pinv_diag(S)), rmat_transpose(U))
+
+% A P = U (S S^+) U^T and P A = V (S^+ S) V^T.
+pinv_svd_AP: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_mult(rmat_mult(rmat_mult(U, S), rmat_transpose(V)), pinv_svd(U, S, V))
+        = rmat_mult(rmat_mult(U, rmat_mult(S, pinv_diag(S))), rmat_transpose(U))
+
+pinv_svd_PA: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_mult(pinv_svd(U, S, V), rmat_mult(rmat_mult(U, S), rmat_transpose(V)))
+        = rmat_mult(rmat_mult(V, rmat_mult(pinv_diag(S), S)), rmat_transpose(V))
+
+% The four identities, with A = U S V^T written out.
+pinv_svd_APA: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_mult(rmat_mult(rmat_mult(rmat_mult(U, S), rmat_transpose(V)), pinv_svd(U, S, V)),
+                rmat_mult(rmat_mult(U, S), rmat_transpose(V)))
+        = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+pinv_svd_PAP: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_mult(rmat_mult(pinv_svd(U, S, V), rmat_mult(rmat_mult(U, S), rmat_transpose(V))),
+                pinv_svd(U, S, V))
+        = pinv_svd(U, S, V)
+
+pinv_svd_AP_symmetric: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_transpose(rmat_mult(rmat_mult(rmat_mult(U, S), rmat_transpose(V)), pinv_svd(U, S, V)))
+        = rmat_mult(rmat_mult(rmat_mult(U, S), rmat_transpose(V)), pinv_svd(U, S, V))
+
+pinv_svd_PA_symmetric: LEMMA
+    FORALL (U: svdU, S: svdS, V: svdV):
+      rmat_transpose(rmat_mult(pinv_svd(U, S, V), rmat_mult(rmat_mult(U, S), rmat_transpose(V))))
+        = rmat_mult(pinv_svd(U, S, V), rmat_mult(rmat_mult(U, S), rmat_transpose(V)))
+
+pinv_svd_moore_penrose: THEOREM
+    FORALL (A: lsmat, U: svdU, S: svdS, V: svdV):
+      A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) IMPLIES moore_penrose?(A, pinv_svd(U, S, V))
+
+% For m >= n every m x n matrix has a Moore-Penrose inverse.
+pseudo_inverse_exists: THEOREM
+    m >= n IMPLIES FORALL (A: lsmat): EXISTS (P: pinvmat): moore_penrose?(A, P)
+
+%-- Full column rank ------------------------------------------------------
+
+% (A^T A)^-1 A^T, with the LU inverse of lu_inverse.
+pinv_normal(A: lsmat | full_column_rank?(A)): pinvmat =
+    rmat_mult(matrix_inverse(n)(gram_matrix(A)), rmat_transpose(A))
+
+pinv_normal_left_inverse: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A)): rmat_mult(pinv_normal(A), A) = identity_matrix(n)
+
+gram_matrix_inverse_symmetric: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A)):
+      rmat_transpose(matrix_inverse(n)(gram_matrix(A))) = matrix_inverse(n)(gram_matrix(A))
+
+pinv_normal_moore_penrose: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A)): moore_penrose?(A, pinv_normal(A))
+
+%-- Uniqueness ------------------------------------------------------------
+
+% P1 = P1 A P2 = P2.
+moore_penrose_unique_aux1: LEMMA
+    FORALL (A: lsmat, P1, P2: pinvmat):
+      moore_penrose?(A, P1) AND moore_penrose?(A, P2) IMPLIES P1 = rmat_mult(rmat_mult(P1, A), P2)
+
+moore_penrose_unique_aux2: LEMMA
+    FORALL (A: lsmat, P1, P2: pinvmat):
+      moore_penrose?(A, P1) AND moore_penrose?(A, P2) IMPLIES P2 = rmat_mult(rmat_mult(P1, A), P2)
+
+moore_penrose_unique: THEOREM
+    FORALL (A: lsmat, P1, P2: pinvmat):
+      moore_penrose?(A, P1) AND moore_penrose?(A, P2) IMPLIES P1 = P2
+
+pinv_normal_eq_pinv_svd: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A), U: svdU, S: svdS, V: svdV):
+      A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) IMPLIES pinv_normal(A) = pinv_svd(U, S, V)
+
+%________________________________________________________
+% "Yet we have seen cases in which mere induction led to error."
+%                                              - Leonhard Euler
+
+  % ~The End~ %
+  END pseudo_inverse

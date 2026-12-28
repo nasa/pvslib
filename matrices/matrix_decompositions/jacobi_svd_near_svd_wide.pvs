@@ -1,0 +1,75 @@
+jacobi_svd_near_svd_wide[m: posnat]: THEORY  % Hallo
+%-------------------------------------------------------------------------
+% The theorem of jacobi_svd_near_svd_rect for an m x n matrix A with
+% m <= n, by the iteration on A^T: A = V(k) S(k) U(k)^T at every k, with
+% V(k) = V_iterate_colcyclic(A^T, k) and U(k) = svd_approx_U_rect(A^T, k);
+% for every eps > 0, from some sweep on, the iterate is within eps of a
+% thin SVD A = U S V^T (U m x m, V n x m) with the limit S, column by
+% column for V(k) against U and, for positive singular values, for U(k)
+% against V.
+%   Main result: jacobi_svd_near_svd_wide
+%   Proof:       jacobi_svd_near_svd_rect applied to A^T, transposed
+%                (svd_wide_transpose).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_svd_near_svd_rect[m]
+IMPORTING jacobi_svd_convergence_wide[m]
+
+%-- Definitions -----------------------------------------------------------
+
+% (U, S, V) is a thin SVD of the m x n matrix A, m <= n: U is m x m and
+% orthogonal, V is n x m with orthonormal columns.
+svd_wide_of?(A: rmat | nrows(A) = m)(U, S: square_mat(m), V: rmat | ncols(V) = m): bool =
+    is_orthogonal?(U) AND rmat_mult(rmat_transpose(U), U) = identity_matrix(m) AND
+    rect_diagonal_nonneg?(S) AND nrows(V) = ncols(A) AND is_orthonormal_cols?(V) AND
+    A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+% At sweep k, the iterate is within eps of a thin SVD with singular values S.
+near_svd_wide?(A: rmat | nrows(A) = m, S: square_mat(m), k: nat, eps: posreal): bool =
+    EXISTS (U: square_mat(m), V: rmat | nrows(V) = ncols(A) AND ncols(V) = m):
+      svd_wide_of?(A)(U, S, V) AND
+      (FORALL (j: below(m)):
+         rvec_norm(col(V_iterate_colcyclic(rmat_transpose(A), k), j) - col(U, j)) < eps) AND
+      (FORALL (j: below(m)):
+         at(S, j, j) > 0 IMPLIES
+         rvec_norm(col(svd_approx_U_rect(rmat_transpose(A), k), j) - col(V, j)) < eps)
+
+%-- Transposition ---------------------------------------------------------
+
+svd_wide_transpose: LEMMA
+    FORALL (A: rmat | nrows(A) = m, U, S: square_mat(m), V: rmat | ncols(V) = m):
+      svd_wide_of?(A)(U, S, V) IFF svd_rect_of?(rmat_transpose(A))(V, S, U)
+
+near_svd_wide_transpose: LEMMA
+    FORALL (A: rmat | nrows(A) = m, S: square_mat(m), k: nat, eps: posreal):
+      near_svd_rect?(rmat_transpose(A), S, k, eps) IMPLIES near_svd_wide?(A, S, k, eps)
+
+%-- Main theorem ----------------------------------------------------------
+
+jacobi_svd_near_svd_wide: THEOREM
+    FORALL (n: posnat | n >= m, A: rmat | nrows(A) = m AND ncols(A) = n):
+      EXISTS (S: square_mat(m)):
+        (EXISTS (U: square_mat(m), V: rmat | ncols(V) = m): svd_wide_of?(A)(U, S, V)) AND
+        (FORALL (k: nat):
+           A = rmat_mult(rmat_mult(V_iterate_colcyclic(rmat_transpose(A), k),
+                                   svd_approx_S(rmat_transpose(A), k)),
+                         rmat_transpose(svd_approx_U_rect(rmat_transpose(A), k)))) AND
+        (FORALL (i, j: below(m)):
+           convergence((LAMBDA (k: nat): at(svd_approx_S(rmat_transpose(A), k), i, j)),
+                       at(S, i, j))) AND
+        (FORALL (eps: posreal):
+           EXISTS (K: nat): FORALL (k: nat): k >= K IMPLIES near_svd_wide?(A, S, k, eps))
+
+%________________________________________________________
+% "Mathematics is the music of reason."
+%                                                - James Joseph Sylvester
+
+  % ~The End~ %
+  END jacobi_svd_near_svd_wide

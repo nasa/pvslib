@@ -1,0 +1,59 @@
+jacobi_svd_approx[n: posnat]: THEORY  % Saluton
+%-------------------------------------------------------------------------
+% The approximate SVD after k column-cyclic Jacobi sweeps of an n x n
+% matrix A.  With B = jacobi_iterate_colcyclic(A, k), S(k) is the diagonal
+% matrix of the column norms of B and U(k) is B with its nonzero columns
+% normalized, so B = U(k) S(k) and A = U(k) S(k) V(k)^T for every k; each
+% column of U(k) is a unit vector or zero.
+%   Main results: svd_approx_US, svd_approx_full_reconstruction
+%   Proof:        B = U(k) S(k) column by column, then
+%                 svd_approx_reconstruction of jacobi_v_accumulate.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/27/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_v_accumulate
+IMPORTING ldl_decomposition
+IMPORTING rmat_block_diag
+IMPORTING qr_gram_schmidt
+IMPORTING triangular_solve
+
+% S(k): the diagonal matrix of the column norms of the k-th iterate.
+svd_approx_S(A: rmat | ncols(A) = n, k: nat): {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    diag_mat(n)(makevec(n, (LAMBDA (i: below(n)): rvec_norm(col(jacobi_iterate_colcyclic(A, k), i)))))
+
+% U(k): the k-th iterate with its nonzero columns normalized.
+svd_approx_U(A: square_mat(n), k: nat): {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    makematrix(n, n,
+      (LAMBDA (i: below(n))(j: below(n)):
+         IF rvec_norm(col(jacobi_sweep[n].jacobi_iterate_colcyclic(A, k), j)) = 0 THEN 0
+         ELSE at(jacobi_sweep[n].jacobi_iterate_colcyclic(A, k), i, j) / rvec_norm(col(jacobi_sweep[n].jacobi_iterate_colcyclic(A, k), j))
+         ENDIF))
+
+svd_approx_S_diagonal_nonneg: LEMMA
+    FORALL (A: rmat | ncols(A) = n, k: nat): rect_diagonal_nonneg?(svd_approx_S(A, k))
+
+svd_approx_U_col_unit_or_zero: LEMMA
+    FORALL (A: square_mat(n), k: nat, j: below(n)):
+      rvec_norm(col(svd_approx_U(A, k), j)) = 1 OR rvec_norm(col(svd_approx_U(A, k), j)) = 0
+
+svd_approx_US: LEMMA
+    FORALL (A: square_mat(n), k: nat):
+      jacobi_sweep[n].jacobi_iterate_colcyclic(A, k) = rmat_mult(svd_approx_U(A, k), svd_approx_S(A, k))
+
+svd_approx_full_reconstruction: LEMMA
+    FORALL (A: square_mat(n), k: nat):
+      A = rmat_mult(rmat_mult(svd_approx_U(A, k), svd_approx_S(A, k)), rmat_transpose(jacobi_v_accumulate[n].V_iterate_colcyclic(A, k)))
+
+%________________________________________________________
+% "A man provided with paper, pencil, and rubber, and subject to
+%  strict discipline, is in effect a universal machine."
+%                                                 - Alan Turing
+
+  % ~The End~ %
+  END jacobi_svd_approx

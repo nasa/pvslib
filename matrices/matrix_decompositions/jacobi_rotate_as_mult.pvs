@@ -1,0 +1,243 @@
+jacobi_rotate_as_mult[n: posnat]: THEORY  % Ahoj
+%-------------------------------------------------------------------------
+% The Jacobi rotation as a matrix product.  The n x n matrix
+% G = jacobi_rotation_matrix(A, p, q) is I except G(p,p) = G(q,q) = c,
+% G(p,q) = s and G(q,p) = -s, with c, s of jacobi_rotate, and G = I when
+% a_p . a_q = 0.  Then jacobi_rotate(A, p, q) = A G and G G^T = I.
+%   Main results: jacobi_rotate_as_mult, jacobi_rotation_matrix_orthogonal
+%   Proof:        column by column for A G; G G^T = I entry by entry, by
+%                 the cases i, j in {p, q} or not.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/27/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_rotate
+IMPORTING matrix_inverse_def
+IMPORTING rmat_classes
+IMPORTING rmat_mult_assoc
+IMPORTING rvec_dot_adjoint
+IMPORTING svd_critical_point_orthogonality
+
+%-- The rotation matrix ---------------------------------------------------
+
+jacobi_rotation_matrix(A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+    {M: rmat | nrows(M) = n AND ncols(M) = n} =
+    LET alpha = rvec_dot(col(A, p), col(A, p)),
+        beta  = rvec_dot(col(A, q), col(A, q)),
+        gamma = rvec_dot(col(A, p), col(A, q))
+    IN IF gamma = 0 THEN identity_matrix(n)
+       ELSE LET zeta = (beta - alpha) / (2 * gamma),
+                c = jacobi_c(zeta),
+                s = jacobi_s(zeta)
+            IN makematrix(n, n,
+                 (LAMBDA (i: below(n))(j: below(n)):
+                    IF i = p AND j = p THEN c
+                    ELSIF i = q AND j = p THEN -s
+                    ELSIF i = p AND j = q THEN s
+                    ELSIF i = q AND j = q THEN c
+                    ELSIF i = j THEN 1
+                    ELSE 0
+                    ENDIF))
+       ENDIF
+
+%-- Columns and rows ------------------------------------------------------
+
+col_jacobi_rotation_matrix_p: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN col(jacobi_rotation_matrix(A, p, q), p) =
+           rvec_scale(cc, std_basis(n)(p)) + rvec_scale(-ss, std_basis(n)(q))
+
+col_jacobi_rotation_matrix_q: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN col(jacobi_rotation_matrix(A, p, q), q) =
+           rvec_scale(ss, std_basis(n)(p)) + rvec_scale(cc, std_basis(n)(q))
+
+col_jacobi_rotation_matrix_other: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      col(jacobi_rotation_matrix(A, p, q), r) = std_basis(n)(r)
+
+row_jacobi_rotation_matrix_p: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN row(jacobi_rotation_matrix(A, p, q), p) =
+           rvec_scale(cc, std_basis(n)(p)) + rvec_scale(ss, std_basis(n)(q))
+
+row_jacobi_rotation_matrix_q: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN row(jacobi_rotation_matrix(A, p, q), q) =
+           rvec_scale(-ss, std_basis(n)(p)) + rvec_scale(cc, std_basis(n)(q))
+
+row_jacobi_rotation_matrix_other: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      row(jacobi_rotation_matrix(A, p, q), r) = std_basis(n)(r)
+
+%-- Dot products of basis combinations ------------------------------------
+
+rvec_dot_pq_pq: LEMMA
+    FORALL (n: posnat, p: below(n), q: below(n) | p /= q, a1, b1, a2, b2: real):
+      rvec_dot(rvec_scale(a1, std_basis(n)(p)) + rvec_scale(b1, std_basis(n)(q)),
+               rvec_scale(a2, std_basis(n)(p)) + rvec_scale(b2, std_basis(n)(q)))
+        = a1 * a2 + b1 * b2
+
+rvec_dot_pq_other: LEMMA
+    FORALL (n: posnat, p: below(n), q: below(n) | p /= q, r: below(n) | r /= p AND r /= q,
+            a, b: real):
+      rvec_dot(rvec_scale(a, std_basis(n)(p)) + rvec_scale(b, std_basis(n)(q)), std_basis(n)(r)) = 0
+
+%-- jacobi_rotate as a product --------------------------------------------
+
+rmat_vec_mult_two_std_basis: LEMMA
+    FORALL (A: rmat | nrows(A) > 0, c1, c2: real, i: below(ncols(A)), j: below(ncols(A))):
+      rmat_vec_mult(A, rvec_scale(c1, std_basis(ncols(A))(i)) + rvec_scale(c2, std_basis(ncols(A))(j)))
+        = rvec_scale(c1, col(A, i)) + rvec_scale(c2, col(A, j))
+
+col_jacobi_rotate_as_mult_other: LEMMA
+    FORALL (A: rmat | ncols(A) = n AND nrows(A) > 0, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      col(jacobi_rotate(A, p, q), r) = col(rmat_mult(A, jacobi_rotation_matrix(A, p, q)), r)
+
+col_jacobi_rotate_as_mult_p: LEMMA
+    FORALL (A: rmat | ncols(A) = n AND nrows(A) > 0, p: below(n), q: below(n) | p /= q):
+      col(jacobi_rotate(A, p, q), p) = col(rmat_mult(A, jacobi_rotation_matrix(A, p, q)), p)
+
+col_jacobi_rotate_as_mult_q: LEMMA
+    FORALL (A: rmat | ncols(A) = n AND nrows(A) > 0, p: below(n), q: below(n) | p /= q):
+      col(jacobi_rotate(A, p, q), q) = col(rmat_mult(A, jacobi_rotation_matrix(A, p, q)), q)
+
+jacobi_rotate_as_mult: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      jacobi_rotate(A, p, q) = rmat_mult(A, jacobi_rotation_matrix(A, p, q))
+
+%-- Orthogonality of G ----------------------------------------------------
+
+% Entries of G G^T when gamma = 0, so that G = I.
+entry_jacobi_rotation_matrix_zero: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, i: below(n), j: below(n)):
+      rvec_dot(col(A, p), col(A, q)) = 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), i), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF i = j THEN 1 ELSE 0 ENDIF)
+
+% Entries of G G^T when gamma /= 0, for rows p, q and r /= p, q.
+entry_jacobi_rotation_matrix_pp: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), p), row(jacobi_rotation_matrix(A, p, q), p)) = 1
+
+entry_jacobi_rotation_matrix_pq: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), p), row(jacobi_rotation_matrix(A, p, q), q)) = 0
+
+entry_jacobi_rotation_matrix_po: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), p), row(jacobi_rotation_matrix(A, p, q), r)) = 0
+
+entry_jacobi_rotation_matrix_qq: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), q), row(jacobi_rotation_matrix(A, p, q), q)) = 1
+
+entry_jacobi_rotation_matrix_qo: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), q), row(jacobi_rotation_matrix(A, p, q), r)) = 0
+
+entry_jacobi_rotation_matrix_qp: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), q), row(jacobi_rotation_matrix(A, p, q), p)) = 0
+
+entry_jacobi_rotation_matrix_op: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), r), row(jacobi_rotation_matrix(A, p, q), p)) = 0
+
+entry_jacobi_rotation_matrix_oq: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), r), row(jacobi_rotation_matrix(A, p, q), q)) = 0
+
+entry_jacobi_rotation_matrix_oo: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r1: below(n) | r1 /= p AND r1 /= q, r2: below(n) | r2 /= p AND r2 /= q):
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), r1), row(jacobi_rotation_matrix(A, p, q), r2))
+        = (IF r1 = r2 THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_p_nonzero: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, j: below(n)):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), p), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF p = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_q_nonzero: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, j: below(n)):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), q), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF q = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_other_nonzero: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q, j: below(n)):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), r), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF r = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_p: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, j: below(n)):
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), p), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF p = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_q: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, j: below(n)):
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), q), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF q = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_r: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q,
+            r: below(n) | r /= p AND r /= q, j: below(n)):
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), r), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF r = j THEN 1 ELSE 0 ENDIF)
+
+entry_jacobi_rotation_matrix_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q, i: below(n), j: below(n)):
+      rvec_dot(row(jacobi_rotation_matrix(A, p, q), i), row(jacobi_rotation_matrix(A, p, q), j))
+        = (IF i = j THEN 1 ELSE 0 ENDIF)
+
+jacobi_rotation_matrix_orthogonal: LEMMA
+    FORALL (A: rmat | ncols(A) = n, p: below(n), q: below(n) | p /= q):
+      is_orthogonal?(jacobi_rotation_matrix(A, p, q))
+
+%________________________________________________________
+% "Let no man who is not a Mathematician read the elements of my
+%  work."
+%                                           - Leonardo da Vinci
+
+  % ~The End~ %
+  END jacobi_rotate_as_mult

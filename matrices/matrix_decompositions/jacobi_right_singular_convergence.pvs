@@ -1,0 +1,126 @@
+jacobi_right_singular_convergence[n: posnat]: THEORY  % Jambo
+%-------------------------------------------------------------------------
+% Convergence of the column-cyclic Jacobi method for a square A = U S V^T,
+% repeated singular values allowed. With Lam = S S, A_k the k-th iterate
+% and V_k its product of rotations, some aff gives ||col(A_k,i)||^2 ->
+% Lam(aff(i),aff(i)) and, for each j, (col(V,m) . col(V_k,j))^2 summed
+% over the m with Lam(m,m) /= Lam(aff(j),aff(j)) tends to 0.
+%   Main results: right_singular_subspace_convergence,
+%                 right_singular_subspace_convergence_exists
+%                 (cf. Drmac, LAWN 196, Thms 3.3 and 3.4)
+%   Proof:        the leakage bound at theta = small_theta(gap, D) from
+%                 some k0 on, and off_diag_frob(A_k) -> 0.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_right_singular_leakage[n]
+IMPORTING jacobi_witness_stability_limit[n]
+IMPORTING jacobi_off_def[n]
+IMPORTING analysis@convergence_ops
+
+% The column norms converge, and from some k0 on they are within
+% small_theta(gap, D) of the limit, with the same aff.
+witness_stability_limit_strong: LEMMA
+    FORALL (A: square_mat(n),
+            U: rmat | nrows(U) = n AND ncols(U) = n AND is_orthonormal_cols?(U),
+            S: rmat | nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S),
+            V: rmat | nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+                       rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+                       A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam),
+            gap: posreal, D: nonneg_real):
+      Lam = rmat_mult(S, S) AND
+      (FORALL (k: below(n), l: below(n)):
+         at(Lam, k, k) /= at(Lam, l, l) IMPLIES abs(at(Lam, k, k) - at(Lam, l, l)) >= gap) AND
+      (FORALL (k: below(n), l: below(n)): abs(at(Lam, k, k) - at(Lam, l, l)) <= D)
+      IMPLIES
+      EXISTS (k0: nat, aff: [below(n) -> below(n)]):
+        (FORALL (k: nat):
+           k >= k0 IMPLIES
+           (FORALL (i: below(n)):
+              abs(rvec_dot(col(jacobi_iterate_colcyclic(A, k), i), col(jacobi_iterate_colcyclic(A, k), i))
+                   - at(Lam, aff(i), aff(i))) <= small_theta(gap, D))) AND
+        (FORALL (i: below(n)):
+           convergence((LAMBDA (k: nat):
+                          rvec_dot(col(jacobi_iterate_colcyclic(A, k), i),
+                                   col(jacobi_iterate_colcyclic(A, k), i))),
+                       at(Lam, aff(i), aff(i))))
+
+off_diag_frob_colcyclic_div_convergence: LEMMA
+    FORALL (A: rmat | ncols(A) = n, c: posreal):
+      convergence((LAMBDA (k: nat): off_diag_frob(jacobi_iterate_colcyclic(A, k)) / c), 0)
+
+leak_nonneg: LEMMA
+    FORALL (V: rmat | nrows(V) = n AND ncols(V) = n, W: square_mat(n),
+            Q: [below(n) -> bool], j: below(n)):
+      sigma(0, n - 1, (LAMBDA (m: below(n)):
+        IF Q(m) THEN sq(rvec_dot(col(V, m), col(W, j))) ELSE 0 ENDIF)) >= 0
+
+% As col(V_k,j) is a unit vector, the sum is the squared sine of its angle
+% to the singular subspace; no limit of col(V_k,j) itself is claimed.
+right_singular_subspace_convergence: LEMMA
+    FORALL (A: square_mat(n),
+            U: rmat | nrows(U) = n AND ncols(U) = n AND is_orthonormal_cols?(U),
+            S: rmat | nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S),
+            V: rmat | nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+                       rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+                       A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam),
+            gap: posreal, D: nonneg_real):
+      Lam = rmat_mult(S, S) AND
+      (FORALL (k: below(n), l: below(n)):
+         at(Lam, k, k) /= at(Lam, l, l) IMPLIES abs(at(Lam, k, k) - at(Lam, l, l)) >= gap) AND
+      (FORALL (k: below(n), l: below(n)): abs(at(Lam, k, k) - at(Lam, l, l)) <= D)
+      IMPLIES
+      EXISTS (aff: [below(n) -> below(n)]):
+        (FORALL (i: below(n)):
+           convergence((LAMBDA (k: nat):
+                          rvec_dot(col(jacobi_iterate_colcyclic(A, k), i),
+                                   col(jacobi_iterate_colcyclic(A, k), i))),
+                       at(Lam, aff(i), aff(i)))) AND
+        (FORALL (j: below(n)):
+           convergence((LAMBDA (k: nat):
+                          sigma(0, n - 1, (LAMBDA (m: below(n)):
+                            IF at(Lam, m, m) /= at(Lam, aff(j), aff(j))
+                            THEN sq(rvec_dot(col(V, m), col(V_iterate_colcyclic(A, k), j)))
+                            ELSE 0 ENDIF))),
+                       0))
+
+% The same with gap and D from jacobi_cluster_gap_bounds.
+right_singular_subspace_convergence_exists: LEMMA
+    FORALL (A: square_mat(n),
+            U: rmat | nrows(U) = n AND ncols(U) = n AND is_orthonormal_cols?(U),
+            S: rmat | nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S),
+            V: rmat | nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+                       rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+                       A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)),
+            Lam: square_mat(n) | rect_diagonal_nonneg?(Lam)):
+      Lam = rmat_mult(S, S) IMPLIES
+      EXISTS (aff: [below(n) -> below(n)]):
+        (FORALL (i: below(n)):
+           convergence((LAMBDA (k: nat):
+                          rvec_dot(col(jacobi_iterate_colcyclic(A, k), i),
+                                   col(jacobi_iterate_colcyclic(A, k), i))),
+                       at(Lam, aff(i), aff(i)))) AND
+        (FORALL (j: below(n)):
+           convergence((LAMBDA (k: nat):
+                          sigma(0, n - 1, (LAMBDA (m: below(n)):
+                            IF at(Lam, m, m) /= at(Lam, aff(j), aff(j))
+                            THEN sq(rvec_dot(col(V, m), col(V_iterate_colcyclic(A, k), j)))
+                            ELSE 0 ENDIF))),
+                       0))
+
+%________________________________________________________
+% "If a man will begin with certainties, he shall end in doubts; but
+%  if he will be content to begin with doubts he shall end in
+%  certainties."
+%                                               - Francis Bacon
+
+  % ~The End~ %
+  END jacobi_right_singular_convergence

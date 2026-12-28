@@ -1,0 +1,177 @@
+lu_decomposition: THEORY  % Hola
+%-------------------------------------------------------------------------
+% LU decomposition with partial pivoting, lu_decompose(n)(A) = (L, U, P),
+% for every square A: at column i the row k >= i with the largest
+% |U(k, i)| is swapped into row i, and the rows below are eliminated, the
+% multipliers being stored in L. Division is div_safe, so the function is
+% total; a zero pivot means the column below it is already zero.
+% P A = L U is proved in lu_correctness.
+%   Main results: lu_decompose, pivot_row_max
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/18/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_elementary_row_ops
+IMPORTING reals@reals_safe_ops
+
+%-- Helpers ---------------------------------------------------------------
+
+rmat_update(M: rmat, i: below(nrows(M)), j: below(ncols(M)), v: real): rmat =
+    makematrix(nrows(M), ncols(M),
+      LAMBDA (r: below(nrows(M)))(c: below(ncols(M))):
+        IF r = i AND c = j THEN v ELSE at(M, r, c) ENDIF)
+
+% Swaps rows i and p in the columns c < k only (the computed columns of L)
+rmat_swap_rows_upto(n: posnat)(M: square_mat(n), i: below(n), p: below(n), k: upto(n)): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(c: below(n)):
+        IF c < k AND r = i THEN at(M, p, c)
+        ELSIF c < k AND r = p THEN at(M, i, c)
+        ELSE at(M, r, c) ENDIF)
+
+% The state (U, L, P) of the elimination, and its result
+lu_state(n: posnat): TYPE = [# U, L, P: square_mat(n) #]
+
+%-- Pivot search ----------------------------------------------------------
+
+% The row among best, r, r+1, ..., n-1 with the largest |U(row, i)|,
+% the first one on ties
+find_pivot(n: posnat, U: square_mat(n), i: below(n), r: upto(n), best: below(n)): RECURSIVE below(n) =
+    IF r >= n THEN best
+    ELSIF abs(at(U, r, i)) > abs(at(U, best, i)) THEN find_pivot(n, U, i, r + 1, r)
+    ELSE find_pivot(n, U, i, r + 1, best)
+    ENDIF
+  MEASURE n - r
+
+pivot_row(n: posnat, U: square_mat(n), i: below(n)): below(n) =
+    find_pivot(n, U, i, i + 1, i)
+
+% Extending the maximum over rows [i, x1) to [i, x1 + 1) when row x1 is
+% the new maximum
+find_pivot_step_extends_new_best: LEMMA
+    FORALL (n: posnat, i: nat, U: square_mat(n), x1: nat, x2: nat):
+      i <= x1 AND x1 < n AND i <= x2 AND x2 < n AND
+      (FORALL (k: nat): i <= k AND k < x1 IMPLIES abs(at(U, k, i)) <= abs(at(U, x2, i))) AND
+      abs(at(U, x1, i)) > abs(at(U, x2, i))
+      IMPLIES
+      (FORALL (k: nat): i <= k AND k < 1 + x1 IMPLIES abs(at(U, k, i)) <= abs(at(U, x1, i)))
+
+% The same when row x1 is not the new maximum
+find_pivot_step_extends_same_best: LEMMA
+    FORALL (n: posnat, i: nat, U: square_mat(n), x1: nat, x2: nat):
+      i <= x1 AND x1 < n AND i <= x2 AND x2 < n AND
+      (FORALL (k: nat): i <= k AND k < x1 IMPLIES abs(at(U, k, i)) <= abs(at(U, x2, i))) AND
+      abs(at(U, x1, i)) <= abs(at(U, x2, i))
+      IMPLIES
+      (FORALL (k: nat): i <= k AND k < 1 + x1 IMPLIES abs(at(U, k, i)) <= abs(at(U, x2, i)))
+
+% The induction step of find_pivot_correct_by_measure, with the induction
+% hypothesis (for r + 1 and every best2) as a hypothesis
+find_pivot_step: LEMMA
+    FORALL (n: posnat, i: nat, U: square_mat(n), r: nat, best: nat):
+      i < n AND i <= r AND r < n AND i <= best AND best < n AND
+      (FORALL (k: nat): i <= k AND k < r IMPLIES abs(at(U, k, i)) <= abs(at(U, best, i))) AND
+      (FORALL (best2: nat):
+        i <= best2 AND best2 < n AND
+        (FORALL (k: nat): i <= k AND k < 1 + r IMPLIES abs(at(U, k, i)) <= abs(at(U, best2, i)))
+        IMPLIES
+        find_pivot(n, U, i, 1 + r, best2) >= i AND find_pivot(n, U, i, 1 + r, best2) < n AND
+        (FORALL (k: nat): i <= k AND k < n IMPLIES abs(at(U, k, i)) <= abs(at(U, find_pivot(n, U, i, 1 + r, best2), i))))
+      IMPLIES
+      find_pivot(n, U, i, r, best) >= i AND find_pivot(n, U, i, r, best) < n AND
+      (FORALL (k: nat): i <= k AND k < n IMPLIES abs(at(U, k, i)) <= abs(at(U, find_pivot(n, U, i, r, best), i)))
+
+% Range and maximality of find_pivot, by induction on m = n - r
+find_pivot_correct_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, i: nat, U: square_mat(n), r: nat, best: nat):
+        m = n - r AND i < n AND i <= r AND r <= n AND i <= best AND best < n AND
+        (FORALL (k: nat): i <= k AND k < r IMPLIES abs(at(U, k, i)) <= abs(at(U, best, i)))
+        IMPLIES
+        find_pivot(n, U, i, r, best) >= i AND find_pivot(n, U, i, r, best) < n AND
+        (FORALL (k: nat): i <= k AND k < n IMPLIES abs(at(U, k, i)) <= abs(at(U, find_pivot(n, U, i, r, best), i)))
+
+find_pivot_correct_aux: LEMMA
+    FORALL (n: posnat, i: nat, U: square_mat(n)):
+      i < n IMPLIES
+      (FORALL (r: nat, best: nat):
+        i <= r AND r <= n AND i <= best AND best < n AND
+        (FORALL (k: nat): i <= k AND k < r IMPLIES abs(at(U, k, i)) <= abs(at(U, best, i)))
+        IMPLIES
+        find_pivot(n, U, i, r, best) >= i AND find_pivot(n, U, i, r, best) < n AND
+        (FORALL (k: nat): i <= k AND k < n IMPLIES abs(at(U, k, i)) <= abs(at(U, find_pivot(n, U, i, r, best), i))))
+
+find_pivot_range_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, U: square_mat(n), i: below(n), r: upto(n), best: below(n)):
+        m = n - r AND r >= i AND best >= i
+        IMPLIES
+        find_pivot(n, U, i, r, best) >= i
+
+find_pivot_range: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n), r: upto(n) | r >= i, best: below(n) | best >= i):
+      find_pivot(n, U, i, r, best) >= i
+
+% If best maximizes |U(k, i)| over the rows [i, r) already scanned, the
+% result maximizes it over [i, n)
+find_pivot_max: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n), r: upto(n) | r >= i, best: below(n) | best >= i):
+      (FORALL (k: below(n)): k >= i AND k < r IMPLIES abs(at(U, k, i)) <= abs(at(U, best, i)))
+      IMPLIES
+      (FORALL (k: below(n)): k >= i AND k < n IMPLIES abs(at(U, k, i)) <= abs(at(U, find_pivot(n, U, i, r, best), i)))
+
+pivot_row_max: LEMMA
+    FORALL (n: posnat, U: square_mat(n), i: below(n), k: below(n) | k >= i):
+      abs(at(U, k, i)) <= abs(at(U, pivot_row(n, U, i), i))
+
+%-- Elimination -----------------------------------------------------------
+
+% For each row r' >= r: subtract m times row i from row r' of U, with
+% m = U(r', i) / U(i, i), and store m in L(r', i)
+eliminate_from(n: posnat, st: lu_state(n), i: below(n), r: upto(n)): RECURSIVE lu_state(n) =
+    IF r >= n THEN st
+    ELSE
+      LET m = div_safe(at(st`U, r, i), at(st`U, i, i)),
+          newU = rmat_add_scaled_row(n)(st`U, r, i, -m),
+          newL = rmat_update(st`L, r, i, m)
+      IN eliminate_from(n, (# U := newU, L := newL, P := st`P #), i, r + 1)
+    ENDIF
+  MEASURE n - r
+
+% Column i: swap the pivot row into row i (in U, P and the first i
+% columns of L), eliminate below row i, and continue with column i + 1
+lu_step(n: posnat, st: lu_state(n), i: below(n)): RECURSIVE lu_state(n) =
+    LET p = pivot_row(n, st`U, i),
+        st1 = IF p = i THEN st
+              ELSE (# U := rmat_swap_rows(n)(st`U, i, p),
+                       L := rmat_swap_rows_upto(n)(st`L, i, p, i),
+                       P := rmat_swap_rows(n)(st`P, i, p) #)
+              ENDIF,
+        st2 = eliminate_from(n, st1, i, i + 1)
+    IN IF i + 1 >= n THEN st2 ELSE lu_step(n, st2, i + 1) ENDIF
+  MEASURE n - i
+
+lu_decompose(n: posnat)(A: square_mat(n)): lu_state(n) =
+    LET final = lu_step(n, (# U := A, L := identity_matrix(n), P := identity_matrix(n) #), 0)
+    IN (# L := final`L, U := final`U, P := final`P #)
+
+%-- Example ---------------------------------------------------------------
+
+% A 2 x 2 matrix for which the pivot search swaps the rows (|4| > |2|)
+lu_decompose_example: LEMMA
+    LET A = makematrix(2, 2, [: [: 2, 1 :], [: 4, 3 :] :]),
+        result = lu_decompose(2)(A)
+    IN rmat_mult(result`P, A) = rmat_mult(result`L, result`U)
+
+%________________________________________________________
+% "Proof is the idol before whom the pure mathematician tortures
+%  himself."
+%                                            - Arthur Eddington
+
+  % ~The End~ %
+END lu_decomposition

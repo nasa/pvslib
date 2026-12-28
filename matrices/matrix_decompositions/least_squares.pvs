@@ -1,0 +1,118 @@
+least_squares[m, n: posnat]: THEORY  % Hej
+%-------------------------------------------------------------------------
+% Linear least squares by the normal equations. For an m x n matrix A of
+% full column rank (A x = 0 only for x = 0) and b in R^m, A^T A is
+% symmetric positive definite, hence invertible by LU (lu_inverse), and
+% x* = (A^T A)^-1 A^T b (least_squares_solution) minimizes ||A x - b||,
+% uniquely; the residual A x* - b is orthogonal to the columns of A.
+%   Main results: least_squares_optimal, least_squares_unique
+%   Proof:        ||A x - b||^2 = ||A x* - b||^2 + ||A (x - x*)||^2.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     09/05/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_inverse
+IMPORTING lu_correctness
+IMPORTING rmat_classes
+IMPORTING rvec_dot_adjoint
+IMPORTING rvec_span_def
+IMPORTING rmat_col_lincomb
+IMPORTING rvec_dot_cauchy_schwarz
+IMPORTING svd_critical_point_orthogonality
+IMPORTING rmat_vec_mult_assoc
+IMPORTING jacobi_rotate
+
+%-- Full column rank ------------------------------------------------------
+
+% The m x n matrices.
+lsmat: TYPE = {A: rmat | nrows(A) = m AND ncols(A) = n}
+
+% The kernel of A is trivial.
+full_column_rank?(A: lsmat): bool =
+    FORALL (x: rvecN(n)): rmat_vec_mult(A, x) = zero_vecN(m) IMPLIES x = zero_vecN(n)
+
+% col_lincomb (rmat_col_lincomb) is vec_lincomb (rvec_span_def) of columns.
+col_lincomb_as_vec_lincomb: LEMMA
+    FORALL (r: nat, A: lsmat, x: rvecN(n)):
+      r <= n IMPLIES
+      col_lincomb(A, x, r) = vec_lincomb(m, n, (LAMBDA (j: below(n)): col(A, j)), (LAMBDA (j: below(n)): at(x, j)), r)
+
+linearly_independent_cols_full_column_rank: LEMMA
+    FORALL (A: lsmat):
+      linearly_independent?(m, n)(LAMBDA (j: below(n)): col(A, j)) IMPLIES full_column_rank?(A)
+
+%-- The Gram matrix A^T A -------------------------------------------------
+
+gram_matrix(A: lsmat): square_mat(n) = rmat_mult(rmat_transpose(A), A)
+
+gram_matrix_symmetric: LEMMA
+    FORALL (A: lsmat): is_symmetric?(gram_matrix(A))
+
+gram_matrix_quadratic_form: LEMMA
+    FORALL (A: lsmat, x: rvecN(n)):
+      rvec_dot(x, rmat_vec_mult(gram_matrix(A), x)) = rvec_dot(rmat_vec_mult(A, x), rmat_vec_mult(A, x))
+
+gram_matrix_positive_definite: LEMMA
+    FORALL (A: lsmat): full_column_rank?(A) IMPLIES is_positive_definite?(gram_matrix(A))
+
+positive_definite_injective: LEMMA
+    FORALL (M: square_mat(n)):
+      is_positive_definite?(M) IMPLIES
+      (FORALL (x: rvecN(n)): rmat_vec_mult(M, x) = zero_vecN(n) IMPLIES x = zero_vecN(n))
+
+% The LU factor U of A^T A has no zero pivot, so matrix_inverse applies.
+gram_matrix_nonsingular: LEMMA
+    FORALL (A: lsmat):
+      full_column_rank?(A) IMPLIES nonsingular_upper?(lu_decompose(n)(gram_matrix(A))`U)
+
+%-- The least-squares solution and its residual ---------------------------
+
+least_squares_solution(A: lsmat | full_column_rank?(A), b: rvecN(m)): rvecN(n) =
+    rmat_vec_mult(matrix_inverse(n)(gram_matrix(A)), rmat_vec_mult(rmat_transpose(A), b))
+
+residual(A: lsmat, x: rvecN(n), b: rvecN(m)): rvecN(m) =
+    rvec_add(rmat_vec_mult(A, x), rvec_scale(-1, b))
+
+normal_equations: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m)):
+      rmat_vec_mult(gram_matrix(A), least_squares_solution(A, b)) = rmat_vec_mult(rmat_transpose(A), b)
+
+residual_orthogonal: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m)):
+      rmat_vec_mult(rmat_transpose(A), residual(A, least_squares_solution(A, b), b)) = zero_vecN(n)
+
+%-- Optimality ------------------------------------------------------------
+
+residual_decomposition: LEMMA
+    FORALL (A: lsmat, xs: rvecN(n), x: rvecN(n), b: rvecN(m)):
+      residual(A, x, b)
+        = rvec_add(residual(A, xs, b), rvec_scale(1, rmat_vec_mult(A, rvec_add(x, rvec_scale(-1, xs)))))
+
+residual_cross_term_zero: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), x: rvecN(n), b: rvecN(m)):
+      rvec_dot(residual(A, least_squares_solution(A, b), b),
+               rmat_vec_mult(A, rvec_add(x, rvec_scale(-1, least_squares_solution(A, b))))) = 0
+
+least_squares_optimal: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m), x: rvecN(n)):
+      rvec_dot(residual(A, least_squares_solution(A, b), b), residual(A, least_squares_solution(A, b), b))
+        <= rvec_dot(residual(A, x, b), residual(A, x, b))
+
+least_squares_unique: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m), x: rvecN(n)):
+      rvec_dot(residual(A, x, b), residual(A, x, b))
+        = rvec_dot(residual(A, least_squares_solution(A, b), b), residual(A, least_squares_solution(A, b), b))
+      IMPLIES x = least_squares_solution(A, b)
+
+%________________________________________________________
+% "But of all these principles ours is the most simple; by the
+%  others we should be led into the most complicated calculations."
+%                                        - Carl Friedrich Gauss
+
+  % ~The End~ %
+  END least_squares

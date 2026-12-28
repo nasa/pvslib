@@ -1,0 +1,204 @@
+ldl_spd_pivots_positive: THEORY  % Hola
+%-------------------------------------------------------------------------
+% For a symmetric positive definite matrix A (x . A x > 0 for x /= 0),
+% every pivot d_j of the LDL^T factorization of ldl_decomposition is
+% positive, so A satisfies the hypotheses of ldl_reconstruction and of
+% cholesky_reconstruction.
+%   Main results: ldl_pivots_positive_of_spd, ldl_well_defined_of_spd,
+%                 cholesky_well_defined_of_spd
+%   Proof:        strong induction on j; with d_0..d_{j-1} > 0 and
+%                 x = (L^T)^-1 e_j, x . A x = x . (L diag(D) L^T) x = d_j.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/22/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING ldl_decomposition
+IMPORTING triangular_inverse
+IMPORTING rmat_mult_assoc
+IMPORTING rvec_dot_adjoint
+IMPORTING rmat_classes
+IMPORTING cholesky_decomposition
+
+%-- Back substitution against e_j -----------------------------------------
+
+% The solution of U x = e_j (U upper triangular) has x_i = 0 for i > j.
+backward_sum_zero_by_gap: LEMMA
+    FORALL (gap: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), i: below(n) | i + gap <= n - 1):
+        (FORALL (k: below(n) | i < k AND k <= i + gap): at(x, k) = 0) IMPLIES
+        backward_sum(n, U, x, i, i + gap) = 0
+
+backward_sum_zero: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), x: rvecN(n), i: below(n), c: subrange(i, n - 1)):
+      (FORALL (k: below(n) | i < k AND k <= c): at(x, k) = 0) IMPLIES
+      backward_sum(n, U, x, i, c) = 0
+
+solve_backward_from_zero_above_by_measure: LEMMA
+    FORALL (g: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), j: below(n) | g <= n - j - 1):
+        FORALL (i: below(n) | i > j):
+          at(solve_backward_from(n, U, std_basis(n)(j), n - g), i) = 0
+
+% Entry i of the back substitution does not change after step i.
+solve_backward_from_step_stable: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), ip: below(n), i: below(n) | ip < i):
+      at(solve_backward_from(n, U, b, ip), i) = at(solve_backward_from(n, U, b, ip + 1), i)
+
+solve_backward_from_stable_by_gap: LEMMA
+    FORALL (gap: nat):
+      FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), i: below(n) | gap <= i):
+        at(solve_backward_from(n, U, b, i - gap), i) = at(solve_backward_from(n, U, b, i), i)
+
+solve_backward_from_stable: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), b: rvecN(n), i: below(n), ip: upto(n) | ip <= i):
+      at(solve_backward_from(n, U, b, ip), i) = at(solve_backward_from(n, U, b, i), i)
+
+solve_backward_from_zero_above: LEMMA
+    FORALL (n: posnat, U: nonsingular_upper_mat(n), j: below(n), i: below(n) | i > j):
+      at(solve_backward_from(n, U, std_basis(n)(j), 0), i) = 0
+
+%-- Pivots and entries of A -----------------------------------------------
+
+% A and L diag(D) L^T agree at (a,b) when a = b or d_min(a,b) /= 0.
+ldl_local_entry_diag: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, k: below(n)):
+      at(A, k, k) = ldl_dot_sum(L(n)(A), D(n)(A), k, k, n)
+
+ldl_local_entry_lower: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      i > j AND at(D(n)(A), j) /= 0 IMPLIES
+      at(A, i, j) = ldl_dot_sum(L(n)(A), D(n)(A), i, j, n)
+
+ldl_local_entry: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, a, b: below(n)):
+      is_symmetric?(A) AND (a = b OR at(D(n)(A), min(a, b)) /= 0) IMPLIES
+      at(A, a, b) = ldl_dot_sum(L(n)(A), D(n)(A), a, b, n)
+
+%-- Vectors with split support --------------------------------------------
+
+rvec_dot_zero_disjoint_support_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, u, v: rvecN(n), j: below(n) | m <= n):
+        (FORALL (b: below(n) | b <= j): at(u, b) = 0) AND
+        (FORALL (b: below(n) | b > j): at(v, b) = 0)
+        IMPLIES init_rvec_dot(u, v, m) = 0
+
+rvec_dot_zero_disjoint_support: LEMMA
+    FORALL (n: posnat, u, v: rvecN(n), j: below(n)):
+      (FORALL (b: below(n) | b <= j): at(u, b) = 0) AND
+      (FORALL (b: below(n) | b > j): at(v, b) = 0)
+      IMPLIES rvec_dot(u, v) = 0
+
+rvec_dot_agree_disjoint_support: LEMMA
+    FORALL (n: posnat, u1, u2, v: rvecN(n), j: below(n)):
+      (FORALL (b: below(n) | b <= j): at(u1, b) = at(u2, b)) AND
+      (FORALL (b: below(n) | b > j): at(v, b) = 0)
+      IMPLIES rvec_dot(u1, v) = rvec_dot(u2, v)
+
+%-- The witness x_j = (L^T)^-1 e_j ----------------------------------------
+
+entry_L_transpose_diag: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      at(rmat_transpose(L(n)(A)), j, j) = 1
+
+L_transpose_nonsingular_upper: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+      nonsingular_upper?(rmat_transpose(L(n)(A)))
+
+ldl_spd_witness(n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)): rvecN(n) =
+    rmat_vec_mult(upper_inverse(n)(rmat_transpose(L(n)(A))), std_basis(n)(j))
+
+ldl_spd_witness_transpose_L: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      rmat_vec_mult(rmat_transpose(L(n)(A)), ldl_spd_witness(n, A, j)) = std_basis(n)(j)
+
+ldl_spd_witness_zero_above: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n), i: below(n) | i > j):
+      at(ldl_spd_witness(n, A, j), i) = 0
+
+ldl_spd_witness_nonzero: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      ldl_spd_witness(n, A, j) /= zero_vecN(n)
+
+ldl_spd_witness_diagD_mult: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      rmat_vec_mult(diag_mat(n)(D(n)(A)), rmat_vec_mult(rmat_transpose(L(n)(A)), ldl_spd_witness(n, A, j)))
+        = rvec_scale(at(D(n)(A), j), std_basis(n)(j))
+
+ldl_spd_witness_L_diagD_mult: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      rmat_vec_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_vec_mult(rmat_transpose(L(n)(A)), ldl_spd_witness(n, A, j)))
+        = rvec_scale(at(D(n)(A), j), col(L(n)(A), j))
+
+ldl_spd_witness_quadratic_form_recon: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      rvec_dot(ldl_spd_witness(n, A, j),
+               rmat_vec_mult(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))),
+                             ldl_spd_witness(n, A, j)))
+        = at(D(n)(A), j)
+
+%-- Quadratic form of A ---------------------------------------------------
+
+ldl_recon_entry_agree_upto: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) > 0) IMPLIES
+      (FORALL (a: below(n), b: below(n) | a <= j AND b <= j):
+        at(A, a, b) = at(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))), a, b))
+
+ldl_recon_row_dot_agree: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) > 0) IMPLIES
+      (FORALL (a: below(n) | a <= j):
+        rvec_dot(row(A, a), ldl_spd_witness(n, A, j)) =
+          rvec_dot(row(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))), a),
+                   ldl_spd_witness(n, A, j)))
+
+ldl_recon_quadratic_form_agree: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) > 0) IMPLIES
+      rvec_dot(ldl_spd_witness(n, A, j), rmat_vec_mult(A, ldl_spd_witness(n, A, j))) =
+        rvec_dot(ldl_spd_witness(n, A, j),
+                 rmat_vec_mult(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))),
+                               ldl_spd_witness(n, A, j)))
+
+%-- Main theorem ----------------------------------------------------------
+
+% The induction step: x_j . A x_j = d_j, so d_j > 0.
+ldl_pivots_positive_of_spd_by_measure: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+        j < n AND is_symmetric?(A) AND is_positive_definite?(A) AND
+        (FORALL (k: below(n) | k < j): at(D(n)(A), k) > 0)
+        IMPLIES at(D(n)(A), j) > 0
+
+ldl_pivots_positive_of_spd_cumulative: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+        j < n AND is_symmetric?(A) AND is_positive_definite?(A)
+        IMPLIES (FORALL (k: below(n) | k <= j): at(D(n)(A), k) > 0)
+
+ldl_pivots_positive_of_spd: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND is_positive_definite?(A) IMPLIES at(D(n)(A), j) > 0
+
+ldl_well_defined_of_spd: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+      is_symmetric?(A) AND is_positive_definite?(A) IMPLIES ldl_well_defined?(n)(A)
+
+cholesky_well_defined_of_spd: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+      is_symmetric?(A) AND is_positive_definite?(A) IMPLIES cholesky_well_defined?(n)(A)
+
+%________________________________________________________
+% "One of the principal objects of theoretical research is to find
+%  the point of view from which the subject appears in the greatest
+%  simplicity."
+%                                        - Josiah Willard Gibbs
+
+  % ~The End~ %
+END ldl_spd_pivots_positive

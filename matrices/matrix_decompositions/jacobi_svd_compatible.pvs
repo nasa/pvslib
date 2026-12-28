@@ -1,0 +1,99 @@
+jacobi_svd_compatible[n: posnat]: THEORY  % Hallo
+%-------------------------------------------------------------------------
+% SVDs of an n x n matrix A that differ in the order of the singular
+% values.  For an SVD A = U0 S0 V0^T and an affiliation aff, let S* be the
+% diagonal matrix with entries S0(aff(j), aff(j)) (diag_aff).  An
+% orthogonal matrix W is the right factor of an SVD A = U S* W^T exactly
+% when every column w_j lies in the right singular subspace of
+% S0(aff(j), aff(j)), i.e. its leak is 0; the left factor is then
+% U0 V0^T W.  Conversely, the columns of the right factor of every SVD
+% A = U S W^T lie in the right singular subspaces of S(j, j).
+%   Main results: compatible_svd, svd_leak_zero
+%   Proof:        G = V0^T W has G(l, j) = 0 when S0(l, l) /= S*(j, j), so
+%                 S0 G = G S*, and A W = U0 S0 G = (U0 G) S*; conversely,
+%                 A^T A W = W S^2 gives S0^2 G = G S^2.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_svd_subspaces_left[n]
+IMPORTING jacobi_gram_variance_bound[n]
+IMPORTING jacobi_distinct_singular_vectors[n]
+
+%-- Definitions -----------------------------------------------------------
+
+% (U, S, V) is an SVD of the n x n matrix A.
+svd_of?(A: square_mat(n))(U, S, V: square_mat(n)): bool =
+    is_orthonormal_cols?(U) AND rect_diagonal_nonneg?(S) AND
+    is_orthogonal?(V) AND rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+    A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+% The diagonal matrix with the entries S(aff(j), aff(j)).
+diag_aff(S: square_mat(n), aff: [below(n) -> below(n)]): square_mat(n) =
+    diag_mat(n)(makevec(n, LAMBDA (j: below(n)): at(S, aff(j), aff(j))))
+
+%-- Sums of nonnegative terms ---------------------------------------------
+
+sigma_term_le: LEMMA
+    FORALL (F: [below(n) -> real], l: below(n)):
+      (FORALL (i: below(n)): F(i) >= 0) IMPLIES F(l) <= sigma(0, n - 1, F)
+
+leak_zero_dot: LEMMA
+    FORALL (V: square_mat(n), s: [below(n) -> real], x: real, w: rvecN(n), l: below(n)):
+      leak(V, s, x, w) = 0 AND s(l) /= x IMPLIES rvec_dot(col(V, l), w) = 0
+
+%-- The diagonal matrix S* ------------------------------------------------
+
+diag_aff_entry: LEMMA
+    FORALL (S: square_mat(n), aff: [below(n) -> below(n)], i, j: below(n)):
+      at(diag_aff(S, aff), i, j) = IF i = j THEN at(S, aff(j), aff(j)) ELSE 0 ENDIF
+
+diag_aff_nonneg: LEMMA
+    FORALL (S: square_mat(n), aff: [below(n) -> below(n)]):
+      rect_diagonal_nonneg?(S) IMPLIES rect_diagonal_nonneg?(diag_aff(S, aff))
+
+%-- Columns in the right singular subspaces give an SVD -------------------
+
+compatible_commute: LEMMA
+    FORALL (S0, V0, W: square_mat(n), aff: [below(n) -> below(n)]):
+      rect_diagonal_nonneg?(S0) AND
+      (FORALL (j: below(n)): leak(V0, sv(S0), at(S0, aff(j), aff(j)), col(W, j)) = 0) IMPLIES
+      rmat_mult(S0, rmat_mult(rmat_transpose(V0), W)) =
+        rmat_mult(rmat_mult(rmat_transpose(V0), W), diag_aff(S0, aff))
+
+compatible_svd: LEMMA
+    FORALL (A, U0, S0, V0, W: square_mat(n), aff: [below(n) -> below(n)]):
+      svd_of?(A)(U0, S0, V0) AND orth2?(W) AND
+      (FORALL (j: below(n)): leak(V0, sv(S0), at(S0, aff(j), aff(j)), col(W, j)) = 0) IMPLIES
+      svd_of?(A)(rmat_mult(U0, rmat_mult(rmat_transpose(V0), W)), diag_aff(S0, aff), W)
+
+%-- The right factor of every SVD has these columns -----------------------
+
+sq_ne_cancel: LEMMA
+    FORALL (a, b: nonneg_real, g: real): a /= b AND sq(a) * g = g * sq(b) IMPLIES g = 0
+
+svd_gram_commute: LEMMA
+    FORALL (A, U0, S0, V0, U, S, W: square_mat(n)):
+      svd_of?(A)(U0, S0, V0) AND svd_of?(A)(U, S, W) IMPLIES
+      rmat_mult(rmat_mult(S0, S0), rmat_mult(rmat_transpose(V0), W)) =
+        rmat_mult(rmat_mult(rmat_transpose(V0), W), rmat_mult(S, S))
+
+% For two SVDs of A, column j of W lies in the right singular subspace of
+% S(j, j) for the first SVD.
+svd_leak_zero: LEMMA
+    FORALL (A, U0, S0, V0, U, S, W: square_mat(n), j: below(n)):
+      svd_of?(A)(U0, S0, V0) AND svd_of?(A)(U, S, W) IMPLIES
+      leak(V0, sv(S0), at(S, j, j), col(W, j)) = 0
+
+%________________________________________________________
+% "The art of doing mathematics consists in finding that special case
+%  which contains all the germs of generality."
+%                                                - David Hilbert
+
+  % ~The End~ %
+  END jacobi_svd_compatible

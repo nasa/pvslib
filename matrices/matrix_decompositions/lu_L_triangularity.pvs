@@ -1,0 +1,122 @@
+lu_L_triangularity: THEORY  % Konnichiwa
+%-------------------------------------------------------------------------
+% The L factor of lu_decompose is lower triangular with unit diagonal.
+% The invariant at column i of lu_step: every column c < i of L is zero
+% above the diagonal with 1 on it, and every column c >= i is still the
+% standard basis vector e_c.
+%   Main results: lu_L_lower_triangular, lu_L_unit_diagonal
+%   Proof:       induction on n - i over lu_step
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/20/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING lu_triangularity
+
+%-- Columns of a unit lower triangular matrix -----------------------------
+
+% Column c of L is zero above the diagonal and 1 on it (the rows below
+% the diagonal are not constrained, unlike L_col_is_std_basis)
+L_col_unit_lower(n: posnat, L: square_mat(n), c: below(n)): bool =
+    FORALL (k: below(n)): k <= c IMPLIES at(L, k, c) = (IF k = c THEN 1 ELSE 0 ENDIF)
+
+% The partial swap of rows i and p >= i changes only rows > c of a
+% column c < i
+rmat_swap_rows_upto_col_unit_lower_preserved: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), p: below(n), c: below(n)):
+      c < i AND p >= i AND L_col_unit_lower(n, M, c)
+      IMPLIES
+      L_col_unit_lower(n, rmat_swap_rows_upto(n)(M, i, p, i), c)
+
+%-- One column of the elimination -----------------------------------------
+
+% Column i becomes unit lower: eliminate_from writes only rows > i of it
+eliminate_from_establishes_L_col_unit_lower: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n)):
+      L_col_is_std_basis(n, st`L, i)
+      IMPLIES
+      L_col_unit_lower(n, eliminate_from(n, st, i, i + 1)`L, i)
+
+% eliminate_from at column i does not change the columns c < i
+eliminate_from_L_col_unit_lower_preserved: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n), r: upto(n), c: below(n)):
+      c < i AND L_col_unit_lower(n, st`L, c)
+      IMPLIES
+      L_col_unit_lower(n, eliminate_from(n, st, i, r)`L, c)
+
+eliminate_from_step_establishes_L_col_le_i: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, st1`L, c)) AND
+      L_col_is_std_basis(n, st1`L, i)
+      IMPLIES
+      (FORALL (c: below(n)): c <= i IMPLIES L_col_unit_lower(n, eliminate_from(n, st1, i, i + 1)`L, c))
+
+eliminate_from_step_establishes_L_col_lt_i_plus_1: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, st1`L, c)) AND
+      L_col_is_std_basis(n, st1`L, i)
+      IMPLIES
+      (FORALL (c: below(n)): c < i + 1 IMPLIES L_col_unit_lower(n, eliminate_from(n, st1, i, i + 1)`L, c))
+
+% The pivot swap keeps both parts of the invariant; p is a parameter,
+% since the pivot is chosen from U
+lu_step_swap_preserves_L_col_unit_lower_upto: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n), p: below(n)):
+      p >= i AND (FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, L, c))
+      IMPLIES
+      LET st1L = IF p = i THEN L ELSE rmat_swap_rows_upto(n)(L, i, p, i) ENDIF
+      IN FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, st1L, c)
+
+lu_step_swap_preserves_L_col_std_basis_upto: LEMMA
+    FORALL (n: posnat, L: square_mat(n), i: below(n), p: below(n)):
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, L, c))
+      IMPLIES
+      LET st1L = IF p = i THEN L ELSE rmat_swap_rows_upto(n)(L, i, p, i) ENDIF
+      IN FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st1L, c)
+
+% After the elimination at column i, the columns c > i are still e_c
+lu_step_column_extends_L_col_std_basis: LEMMA
+    FORALL (n: posnat, st1: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st1`L, c))
+      IMPLIES
+      (FORALL (c: below(n)): c >= i + 1 IMPLIES L_col_is_std_basis(n, eliminate_from(n, st1, i, i + 1)`L, c))
+
+%-- Induction over the columns --------------------------------------------
+
+% By induction on m = n - i
+lu_step_extends_L_unit_lower_by_measure: LEMMA
+    FORALL (m: nat):
+      FORALL (n: posnat, st: lu_state(n), i: below(n)):
+        m = n - i AND
+        (FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, st`L, c)) AND
+        (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+        IMPLIES
+        (FORALL (c: below(n)): c < n IMPLIES L_col_unit_lower(n, lu_step(n, st, i)`L, c))
+
+lu_step_extends_L_unit_lower: LEMMA
+    FORALL (n: posnat, st: lu_state(n), i: below(n)):
+      (FORALL (c: below(n)): c < i IMPLIES L_col_unit_lower(n, st`L, c)) AND
+      (FORALL (c: below(n)): c >= i IMPLIES L_col_is_std_basis(n, st`L, c))
+      IMPLIES
+      (FORALL (c: below(n)): c < n IMPLIES L_col_unit_lower(n, lu_step(n, st, i)`L, c))
+
+%-- Main theorems ---------------------------------------------------------
+
+lu_L_lower_triangular: LEMMA
+    FORALL (n: posnat, A: square_mat(n)):
+      is_lower_triangular?(lu_decompose(n)(A)`L)
+
+lu_L_unit_diagonal: LEMMA
+    FORALL (n: posnat, A: square_mat(n), i: below(n)):
+      at(lu_decompose(n)(A)`L, i, i) = 1
+
+%________________________________________________________
+% "So be rigorous; that will cover a multitude of sins."
+%                                            - Oliver Heaviside
+
+  % ~The End~ %
+END lu_L_triangularity

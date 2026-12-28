@@ -1,0 +1,80 @@
+least_squares_solvers[m: posnat, n: {k: posnat | k <= m}]: THEORY  % Salve
+%-------------------------------------------------------------------------
+% The least-squares solvers of MATLAB, Julia and NumPy. For an m x n matrix
+% A of full column rank, the least-squares solution x* of least_squares is
+% R^-1 (Q^T b), by back substitution, for every thin QR factorization
+% A = Q R, as computed by the backslash operator, in particular for
+% Householder and Gram-Schmidt QR; and x* = V S^+ U^T b for an SVD
+% A = U S V^T, as computed by numpy.linalg.lstsq.
+%   Main results: thin_qr_least_squares, householder_least_squares,
+%                 gram_schmidt_least_squares, svd_least_squares
+%   Proof:        A^T A x = R^T R x = R^T Q^T b = A^T b, and the normal
+%                 equations determine x* (normal_equations_unique).
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/05/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING pseudo_inverse[m, n]
+IMPORTING qr_householder_eq_gram_schmidt
+
+%-- Normal equations ------------------------------------------------------
+
+full_column_rank_independent: LEMMA
+    FORALL (A: lsmat):
+      full_column_rank?(A) IMPLIES linearly_independent?(m, n)(LAMBDA (j: below(n)): col(A, j))
+
+normal_equations_unique: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m), x: rvecN(n)):
+      rmat_vec_mult(gram_matrix(A), x) = rmat_vec_mult(rmat_transpose(A), b) IMPLIES
+      x = least_squares_solution(A, b)
+
+%-- From a QR factorization -----------------------------------------------
+
+thin_qr_least_squares: LEMMA
+    FORALL (A: lsmat | full_column_rank?(A), Q1: rmat, R1: nonsingular_upper_mat(n), b: rvecN(m)):
+      nrows(Q1) = m AND ncols(Q1) = n AND
+      rmat_mult(rmat_transpose(Q1), Q1) = identity_matrix(n) AND A = rmat_mult(Q1, R1) IMPLIES
+      solve_backward(n)(R1, rmat_vec_mult(rmat_transpose(Q1), b)) = least_squares_solution(A, b)
+
+gs_R_nonsingular: LEMMA
+    FORALL (A: lsmat):
+      full_column_rank?(A) IMPLIES
+      nrows(R(m, n)(A)) = n AND ncols(R(m, n)(A)) = n AND is_upper_triangular?(R(m, n)(A)) AND
+      (FORALL (i: below(n)): at(R(m, n)(A), i, i) /= 0)
+
+gram_schmidt_least_squares: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m)):
+      solve_backward(n)(R(m, n)(A), rmat_vec_mult(rmat_transpose(Q(m, n)(A)), b)) =
+        least_squares_solution(A, b)
+
+% house_R_top is the upper n x n block of the Householder R.
+house_R_top_nonsingular: LEMMA
+    FORALL (A: lsmat):
+      full_column_rank?(A) IMPLIES
+      is_upper_triangular?(house_R_top(m, n)(A)) AND (FORALL (i: below(n)): at(house_R_top(m, n)(A), i, i) /= 0)
+
+householder_least_squares: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A), b: rvecN(m)):
+      solve_backward(n)(house_R_top(m, n)(A),
+                        rmat_vec_mult(rmat_transpose(rmat_mult(house_Q(m, n)(A), embed(m, n))), b)) =
+        least_squares_solution(A, b)
+
+%-- From an SVD -----------------------------------------------------------
+
+svd_least_squares: THEOREM
+    FORALL (A: lsmat | full_column_rank?(A), U: svdU, S: svdS, V: svdV, b: rvecN(m)):
+      A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)) IMPLIES
+      rmat_vec_mult(pinv_svd(U, S, V), b) = least_squares_solution(A, b)
+
+%________________________________________________________
+% "The art of doing mathematics consists in finding that special
+%  case which contains all the germs of generality."
+%                                               - David Hilbert
+
+  % ~The End~ %
+END least_squares_solvers

@@ -1,0 +1,81 @@
+jacobi_cluster_distance[n: posnat]: THEORY  % Greetings
+%-------------------------------------------------------------------------
+% The leak of jacobi_cluster_count is a squared distance. For orthogonal V,
+% values s(l) of its columns and a value x, E = cluster_diag(s, x) is the
+% 0/1 diagonal matrix of the l with s(l) = x, P = V E V^T (cluster_proj),
+% and leak(V, s, x, w) = ||w - P w||^2.
+%   Main result: leak_is_dist
+%   Proof:       v_l . (w - P w) is v_l . w if s(l) /= x and 0 otherwise
+%                (resid_dot_col); then Parseval.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/04/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_cluster_count[n]
+IMPORTING rvec_dot_adjoint
+IMPORTING rmat_mult_assoc
+IMPORTING rmat_vec_mult_assoc
+IMPORTING jacobi_gram_diagonal_rayleigh_bound[n]
+
+%-- The matrix P = V E V^T of a cluster -----------------------------------
+
+cluster_diag(s: [below(n) -> real], x: real): square_mat(n) =
+    makematrix(n, n, LAMBDA (i: below(n))(j: below(n)):
+      IF i = j AND s(i) = x THEN 1 ELSE 0 ENDIF)
+
+cluster_proj(V: square_mat(n), s: [below(n) -> real], x: real): square_mat(n) =
+    rmat_mult(rmat_mult(V, cluster_diag(s, x)), rmat_transpose(V))
+
+% w - P w.
+cluster_resid(V: square_mat(n), s: [below(n) -> real], x: real, w: rvecN(n)): rvecN(n) =
+    rvec_add(w, rvec_scale(-1, rmat_vec_mult(cluster_proj(V, s, x), w)))
+
+%-- Coordinates -----------------------------------------------------------
+
+transpose_col_orth: LEMMA
+    FORALL (V: square_mat(n), l: below(n)):
+      orth2?(V) IMPLIES rmat_vec_mult(rmat_transpose(V), col(V, l)) = std_basis(n)(l)
+
+cluster_diag_nonneg: LEMMA
+    FORALL (s: [below(n) -> real], x: real): rect_diagonal_nonneg?(cluster_diag(s, x))
+
+cluster_diag_vec_entry: LEMMA
+    FORALL (s: [below(n) -> real], x: real, z: rvecN(n), l: below(n)):
+      at(rmat_vec_mult(cluster_diag(s, x), z), l) = IF s(l) = x THEN at(z, l) ELSE 0 ENDIF
+
+transpose_vec_entry: LEMMA
+    FORALL (V: square_mat(n), w: rvecN(n), l: below(n)):
+      at(rmat_vec_mult(rmat_transpose(V), w), l) = rvec_dot(col(V, l), w)
+
+proj_dot_col: LEMMA
+    FORALL (V: square_mat(n), s: [below(n) -> real], x: real, w: rvecN(n), l: below(n)):
+      orth2?(V) IMPLIES
+      rvec_dot(col(V, l), rmat_vec_mult(cluster_proj(V, s, x), w)) =
+        IF s(l) = x THEN rvec_dot(col(V, l), w) ELSE 0 ENDIF
+
+resid_dot_col: LEMMA
+    FORALL (V: square_mat(n), s: [below(n) -> real], x: real, w: rvecN(n), l: below(n)):
+      orth2?(V) IMPLIES
+      rvec_dot(cluster_resid(V, s, x, w), col(V, l)) =
+        IF s(l) /= x THEN rvec_dot(col(V, l), w) ELSE 0 ENDIF
+
+%-- The leak is a squared distance ----------------------------------------
+
+leak_is_dist: LEMMA
+    FORALL (V: square_mat(n), s: [below(n) -> real], x: real, w: rvecN(n)):
+      orth2?(V) IMPLIES
+      leak(V, s, x, w) = rvec_dot(cluster_resid(V, s, x, w), cluster_resid(V, s, x, w))
+
+%________________________________________________________
+% "My book is written, as befits such easy material, in merciless
+%  telegram style ("Axiom," "Definition," "Theorem," "Proof,"
+%  occasionally "Preliminary Remark")..."
+%                                               - Edmund Landau
+
+  % ~The End~ %
+END jacobi_cluster_distance

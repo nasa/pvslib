@@ -1,0 +1,125 @@
+ldl_leading_minors: THEORY  % Guten Tag
+%-------------------------------------------------------------------------
+% The LDL^T factorization under the textbook hypothesis: a symmetric n x n
+% matrix A whose leading principal submatrices of order 1, ..., n-1 are
+% invertible satisfies A = L diag(D) L^T, with L and D from
+% ldl_decomposition.  The last pivot d_{n-1} may be zero.
+%   Main result: ldl_reconstruction_leading_minors
+%   Proof:       if d_0..d_{j-1} /= 0 and d_j = 0, the leading (j+1) x (j+1)
+%                block of A maps the prefix of x = (L^T)^-1 e_j /= 0 to zero.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/03/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING ldl_spd_pivots_positive
+IMPORTING rmat_vec_mult_assoc
+
+%-- Leading submatrices and prefixes --------------------------------------
+
+leading_submatrix(A: rmat, k: nat | k <= nrows(A) AND k <= ncols(A)): rmat =
+    makematrix(k, k, LAMBDA (i: below(k))(j: below(k)): at(A, i, j))
+
+vec_prefix(x: rvec, k: nat | k <= length(x)): rvec =
+    makevec(k, LAMBDA (i: below(k)): at(x, i))
+
+nrows_leading_submatrix: LEMMA
+    FORALL (A: rmat, k: nat | k <= nrows(A) AND k <= ncols(A)): nrows(leading_submatrix(A, k)) = k
+
+ncols_leading_submatrix: LEMMA
+    FORALL (A: rmat, k: nat | k <= nrows(A) AND k <= ncols(A)): ncols(leading_submatrix(A, k)) = k
+
+length_vec_prefix: LEMMA
+    FORALL (x: rvec, k: nat | k <= length(x)): length(vec_prefix(x, k)) = k
+
+init_rvec_dot_prefix_agree: LEMMA
+    FORALL (i: nat):
+      FORALL (u1: rvec, v1: rvecN(length(u1)), u2: rvec, v2: rvecN(length(u2))):
+        i <= length(u1) AND i <= length(u2) AND
+        (FORALL (t: below(i)): at(u1, t) = at(u2, t) AND at(v1, t) = at(v2, t))
+        IMPLIES init_rvec_dot(u1, v1, i) = init_rvec_dot(u2, v2, i)
+
+leading_mult_prefix: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, k: posnat | k <= n,
+            x: rvecN(n), a: below(k)):
+      (FORALL (t: below(n)): t >= k IMPLIES at(x, t) = 0) IMPLIES
+      at(rmat_vec_mult(leading_submatrix(A, k), vec_prefix(x, k)), a) = rvec_dot(row(A, a), x)
+
+vec_prefix_zero: LEMMA
+    FORALL (x: rvec, k: nat | k <= length(x), i: below(length(x))):
+      i < k AND vec_prefix(x, k) = zero_vecN(k) IMPLIES at(x, i) = 0
+
+invertible_injective: LEMMA
+    FORALL (M: rmat, x: rvec | length(x) = ncols(M)):
+      is_invertible?(M) AND nrows(M) > 0 AND rmat_vec_mult(M, x) = zero_vecN(nrows(M))
+      IMPLIES x = zero_vecN(ncols(M))
+
+%-- Agreement on a leading block ------------------------------------------
+
+ldl_recon_entry_agree_upto_nz: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) /= 0) IMPLIES
+      (FORALL (a: below(n), b: below(n) | a <= j AND b <= j):
+        at(A, a, b) = at(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))), a, b))
+
+ldl_recon_row_dot_agree_nz: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) /= 0) IMPLIES
+      (FORALL (a: below(n) | a <= j):
+        rvec_dot(row(A, a), ldl_spd_witness(n, A, j)) =
+          rvec_dot(row(rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A))), a),
+                   ldl_spd_witness(n, A, j)))
+
+%-- A zero pivot makes a leading block singular ---------------------------
+
+ldl_witness_rows_zero: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) /= 0) AND
+      at(D(n)(A), j) = 0 IMPLIES
+      (FORALL (a: below(n) | a <= j): rvec_dot(row(A, a), ldl_spd_witness(n, A, j)) = 0)
+
+ldl_pivot_nonzero_of_leading: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      is_symmetric?(A) AND (FORALL (k: below(n) | k < j): at(D(n)(A), k) /= 0) AND
+      is_invertible?(leading_submatrix(A, j + 1))
+      IMPLIES at(D(n)(A), j) /= 0
+
+ldl_pivots_nonzero_of_leading_cumulative: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+        j + 1 < n AND is_symmetric?(A) AND
+        (FORALL (k: posnat | k < n): is_invertible?(leading_submatrix(A, k)))
+        IMPLIES (FORALL (i: below(n) | i <= j): at(D(n)(A), i) /= 0)
+
+ldl_pivot_min_nonzero: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, a, b: below(n)):
+      is_symmetric?(A) AND
+      (FORALL (k: posnat | k < n): is_invertible?(leading_submatrix(A, k))) AND a /= b
+      IMPLIES at(D(n)(A), min(a, b)) /= 0
+
+ldl_entry_leading_minors: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      is_symmetric?(A) AND
+      (FORALL (k: posnat | k < n): is_invertible?(leading_submatrix(A, k)))
+      IMPLIES at(A, i, j) = ldl_dot_sum(L(n)(A), D(n)(A), i, j, n)
+
+%-- Main theorem ----------------------------------------------------------
+
+ldl_reconstruction_leading_minors: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+      is_symmetric?(A) AND
+      (FORALL (k: posnat | k < n): is_invertible?(leading_submatrix(A, k)))
+      IMPLIES
+      A = rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A)))
+
+%________________________________________________________
+% "Reductio ad absurdum, which Euclid loved so much, is one of a
+%  mathematician's finest weapons."
+%                                                 - G. H. Hardy
+
+  % ~The End~ %
+END ldl_leading_minors

@@ -1,0 +1,501 @@
+real_vector_ops: THEORY  % Ciao
+%-------------------------------------------------------------------------
+% Operations on real vectors: addition, subtraction, entrywise product
+% and quotient, scaling, the dot product (infix *, sqr_v(v) = v . v),
+% the norm ||v||, normalization and unit vectors (normalN?), append and
+% prepend, and the standard basis vectors, with their properties:
+% bilinearity and symmetry of the dot product, the zero vector in sums,
+% differences, scalings and dot products, v . v > 0 for v /= 0, and
+% ||c v|| = |c| ||v||.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA
+%              Sydney Miller, Salisbury University
+% Created:     Summer 2026
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING real_vector_def
+IMPORTING reals@sq
+IMPORTING reals@top
+
+%-- Operations ------------------------------------------------------------
+
+% Vector addition (entrywise), infix +
+rvec_add(v1: rvec, v2: rvecN(len(v1))): rvecN(len(v1)) =
+  makevec(len(v1),
+    LAMBDA (i: below(len(v1))):
+      at(v1, i) + at(v2, i))
+
+;+(v1:rvec, v2: rvecN(len(v1))): rvecN(len(v1)) = rvec_add(v1,v2)
+
+% Vector subtraction (entrywise), infix -
+rvec_sub(v1: rvec, v2: rvecN(len(v1))): rvecN(len(v1)) =
+  makevec(len(v1),
+    LAMBDA (i: below(len(v1))):
+      at(v1, i) - at(v2, i))
+
+;-(v1:rvec, v2: rvecN(len(v1))): rvecN(len(v1)) = rvec_sub(v1,v2)
+
+% Entrywise (Hadamard) product
+rvec_mul(v1: rvec, v2: rvecN(len(v1))): rvecN(len(v1)) =
+  makevec(len(v1),
+    LAMBDA (i: below(len(v1))):
+      at(v1, i) * at(v2, i))
+
+% Entrywise quotient; every entry of v2 is nonzero
+rvec_div(v1: rvec, v2: nzvecN(len(v1))): rvecN(len(v1)) =
+  makevec(len(v1),
+    LAMBDA (i: below(len(v1))):
+      at(v1, i) / at(v2, i))
+
+% Scalar multiple r v, infix r * v and v * r
+rvec_scale(r: real, v: rvec): rvecN(len(v)) =
+  makevec(len(v),
+    LAMBDA (i: below(len(v))): r * at(v, i))
+
+;*(r: real, v: rvec): rvecN(len(v)) = rvec_scale(r, v)
+;*(v: rvec, r: real): rvecN(len(v)) = rvec_scale(r, v)
+
+% Partial dot product: the sum of at(v1, k) * at(v2, k) over k < i
+init_rvec_dot(v1: rvec, v2: rvecN(len(v1)), i: nat): RECURSIVE real =
+  IF i = 0 THEN 0
+  ELSIF i > len(v1) THEN 0
+  ELSE at(v1, i - 1) * at(v2, i - 1) + init_rvec_dot(v1, v2, i - 1)
+  ENDIF
+MEASURE i
+
+% Dot product, infix v1 * v2; sqr_v(v) = v . v is the squared norm
+rvec_dot(v1: rvec, v2: rvecN(len(v1))): real =
+  init_rvec_dot(v1, v2, len(v1))
+
+; *(v1: rvec, v2: vecN(len(v1))): real = rvec_dot(v1,v2)
+; sqr_v(v: rvec): real = rvec_dot(v, v)
+
+% Negation -v = (-1) v
+rvec_neg(v: rvec): rvecN(len(v)) =
+  rvec_scale(-1, v)
+
+%-- Algebraic properties --------------------------------------------------
+
+init_rvec_dot_self_pos: LEMMA
+  FORALL(v: rvec, i: nat): init_rvec_dot(v,v,i) >=0
+
+rvec_dot_self_pos: LEMMA
+  FORALL (n: nat, v: rvecN(n)): rvec_dot(v, v) >= 0
+
+rvec_add_commutative: LEMMA
+  FORALL (v1: rvec, v2: rvecN(len(v1))): rvec_add(v1, v2) = rvec_add(v2, v1)
+
+rvec_scale_associative: LEMMA
+  FORALL (r, s: real, v: rvec):
+    rvec_scale(r, rvec_scale(s, v)) = rvec_scale(r * s, v)
+
+rvec_scale_distributive: LEMMA
+  FORALL (r: real, v1: rvec, v2: rvecN(len(v1))):
+    rvec_scale(r, rvec_add(v1, v2)) = rvec_add(rvec_scale(r, v1), rvec_scale(r, v2))
+
+init_rvec_dot_distributive_left: LEMMA
+  FORALL (n: nat):
+    FORALL (u, v, w: rvecN(n), i: nat):
+      i <= n IMPLIES
+      init_rvec_dot(u - v, w, i) = init_rvec_dot(u, w, i) - init_rvec_dot(v, w, i)
+
+init_rvec_dot_distributive_right: LEMMA
+  FORALL (n: nat):
+    FORALL (u, v, w: rvecN(n), i: nat):
+      i <= n IMPLIES
+      init_rvec_dot(u, v - w, i) = init_rvec_dot(u, v, i) - init_rvec_dot(u, w, i)
+
+rvec_dot_distributive_left : LEMMA
+  FORALL (u, v, w: rvec):
+    length(u) = length(v) AND length(u) = length(w) IMPLIES
+    rvec_dot(u - v, w) = rvec_dot(u, w) - rvec_dot(v, w)
+
+rvec_dot_distributive_right: LEMMA
+  FORALL (u, v, w: rvec):
+    length(u) = length(v) AND length(u) = length(w) IMPLIES
+    rvec_dot(u, v - w) = rvec_dot(u, v) - rvec_dot(u, w)
+
+init_rvec_dot_add_distributive_left: LEMMA
+  FORALL (k: nat):
+    FORALL (u, v, w: rvec):
+      length(u) = length(v) AND length(u) = length(w) AND k <= length(u) IMPLIES
+      init_rvec_dot(u + v, w, k) = init_rvec_dot(u, w, k) + init_rvec_dot(v, w, k)
+
+rvec_dot_add_distributive_left: LEMMA
+  FORALL (u, v, w: rvec):
+    length(u) = length(v) AND length(u) = length(w) IMPLIES
+    rvec_dot(u + v, w) = rvec_dot(u, w) + rvec_dot(v, w)
+
+init_rvec_dot_commutative: LEMMA
+    FORALL(u,v: rvec, i: nat):
+    length(u) = length(v) IMPLIES
+      init_rvec_dot(u, v, i) = init_rvec_dot(v, u, i)
+rvec_dot_commutative: LEMMA
+  FORALL(u,v: rvec):
+    length(u) = length(v) IMPLIES
+      rvec_dot(u, v) = rvec_dot(v, u)
+
+init_rvec_dot_scale_left: LEMMA
+  FORALL (c: real, v, w: rvec, i: nat):
+    length(v) = length(w) IMPLIES
+    init_rvec_dot(rvec_scale(c, v), w, i) = c * init_rvec_dot(v, w, i)
+
+init_rvec_dot_scale_right: LEMMA
+  FORALL (c: real, v, w: rvec, i: nat):
+    length(v) = length(w) IMPLIES
+    init_rvec_dot( w, rvec_scale(c, v), i) = c * init_rvec_dot(v, w, i)
+
+init_rvec_dot_scale_self: LEMMA
+  FORALL (c: real, v: rvec, i: nat):
+    init_rvec_dot(rvec_scale(c, v), rvec_scale(c, v), i) = c * c * init_rvec_dot(v, v, i)
+
+rvec_dot_scale_left: LEMMA
+  FORALL (c: real, v, w: rvec):
+    length(v) = length(w) IMPLIES
+    rvec_dot(rvec_scale(c, v), w) = c * rvec_dot(v, w)
+
+rvec_dot_scale_right: LEMMA
+  FORALL (c: real, v, w: rvec):
+    length(v) = length(w) IMPLIES
+    rvec_dot(w, rvec_scale(c, v)) = c * rvec_dot(v, w)
+
+rvec_dot_scale_self: LEMMA
+  FORALL (c: real, v: rvec):
+    rvec_dot(rvec_scale(c, v), rvec_scale(c, v)) = c * c * rvec_dot(v, v)
+
+rvec_dot_self_difference: LEMMA
+  FORALL(u, v: rvec):
+    length(u) = length(v) IMPLIES
+    rvec_dot(u - v, u - v)= rvec_dot(u, u) - 2 * u * v + rvec_dot(v, v)
+
+rvec_dot_self_nested_sub : LEMMA
+  FORALL(u, v, w: rvec):
+    length(u) = length(v) = length(w) IMPLIES
+    rvec_dot((u - v) - w, (u - v) - w) = rvec_dot(u - v, u - v) - 2 * w * (u - v) + rvec_dot(w, w)
+
+% u + v = u - (-v), so that the lemmas about subtraction apply to sums
+rvec_add_sub_neg: LEMMA
+  FORALL(u, v: rvec):
+    length(u) = length(v) IMPLIES
+    u + v = u - rvec_neg(v)
+
+rvec_add_sub_assoc: LEMMA
+  FORALL(u, v, w: rvec):
+    length(u) = length(v) AND length(u) = length(w) IMPLIES
+    u + v - w = (u - w) + v
+
+rvec_sub_add_cancel: LEMMA
+  FORALL(u, v: rvec):
+    length(u) = length(v) IMPLIES
+    (u - v) + v = u
+
+% ||u + v||^2 <= 2 ||u||^2 + 2 ||v||^2, from the expansions of ||u - v||^2
+% and ||u + v||^2 (parallelogram law) and ||u - v||^2 >= 0
+sqr_v_add_bound: LEMMA
+  FORALL(n: posnat, u, v: vecN(n)):
+    sqr_v(u + v) <= 2 * sqr_v(u) + 2 * sqr_v(v)
+
+rvec_dot_scale_distributive: LEMMA
+  FORALL(u, v: rvec, l: real):
+    length(u) = length(v) IMPLIES
+    rvec_dot(rvec_scale(l, u), v) = rvec_dot(rvec_scale(l, v), u)
+
+rvec_sub_commutative: LEMMA
+  FORALL(u, v, w: rvec):
+    length(u) = length(v) = length(w) IMPLIES
+    (u - v) - w= (u - w) - v
+
+%-- Zero vector -----------------------------------------------------------
+
+rvec_sub_zero: LEMMA
+  FORALL (u: rvec):
+  u - u = zero_vecN(length(u))
+
+zero_vec_sub: LEMMA
+  FORALL (u: rvec):
+    zero_vecN(length(u)) - u = rvec_scale(-1, u)
+
+init_rvec_dot_zero: LEMMA
+  FORALL (n: nat, u: rvecN(n), i: nat):
+    i <= n IMPLIES
+    init_rvec_dot( u, zero_vecN(n), i) = 0
+
+rvec_dot_zero: LEMMA
+  FORALL (u: rvec):
+    rvec_dot( u, zero_vecN(length(u))) = 0
+
+%-- Partial dot products --------------------------------------------------
+
+% One step of the recursion of init_rvec_dot
+init_rvec_dot_step: LEMMA
+  FORALL (v1, v2: rvec, i: nat):
+    length(v1) = length(v2) AND i < length(v1)
+    IMPLIES
+    init_rvec_dot(v1, v2, i + 1) = at(v1, i) * at(v2, i) + init_rvec_dot(v1, v2, i)
+
+% If v1 is zero at the indices m, ..., i-1, the partial dot products up to
+% i and up to m are equal (used for rows of triangular matrices)
+init_rvec_dot_zero_tail: LEMMA
+  FORALL (i: nat):
+    FORALL (v1, v2: rvec, m: nat):
+      m <= i AND i <= length(v1) AND length(v1) = length(v2) AND
+      (FORALL (k: below(length(v1))): m <= k AND k < i IMPLIES at(v1, k) = 0)
+      IMPLIES
+      init_rvec_dot(v1, v2, i) = init_rvec_dot(v1, v2, m)
+
+%-- Norm and normalization ------------------------------------------------
+
+% The Euclidean norm ||v|| = sqrt(v . v)
+rvec_norm(v: rvec): nonneg_real =
+   sqrt(rvec_dot(v, v))
+
+rvec_scale_norm: LEMMA
+  FORALL (c: nzreal, v: rvec):
+    rvec_norm(rvec_scale(c, v)) = abs(c) * rvec_norm(v)
+
+nonzero_vecN(n:nat): TYPE = { v: vecN(n) | rvec_norm(v) /= 0 }
+
+% Unit vectors
+normal?(v: vec): bool = (rvec_norm(v) = 1)
+normalN?(n: nat)(v: nonzero_vecN(n)): bool = normal?(v)
+
+% normalize(n)(v) = v / ||v||
+normalize(n: nat)(v: nonzero_vecN(n)): (normalN?(n)) =
+  LET nv = rvec_norm(v) IN
+    rvec_scale(1 / nv, v)
+
+normalize_dot: LEMMA
+  FORALL(n: posnat, v: nonzero_vecN(n), w: vecN(n)):
+    rvec_dot(normalize(n)(v), w) = rvec_dot(v, w) / rvec_norm(v)
+
+% A unit vector a has a . a = 1
+normal_rows: LEMMA
+FORALL(n: posnat, a: (normalN?(n))):
+  sqr_v(a) = 1
+
+%-- Append and prepend ----------------------------------------------------
+
+% vec_append(n, v, w) = (v(0), ..., v(n-1), w)
+vec_append(n: posnat, v: vecN(n), w: real): vecN(n + 1) =
+    (# length := n + 1,
+       seq := LAMBDA(i: below(n + 1)): IF i = n THEN w ELSE at(v, i) ENDIF #)
+
+% vec_prepend(n, v, w) = (w, v(0), ..., v(n-1))
+vec_prepend(n: posnat, v: vecN(n), w: real): vecN(n + 1) =
+      (# length := n + 1,
+         seq := LAMBDA(i: below(n + 1)): IF i = 0 THEN w ELSE at(v, i - 1) ENDIF
+  #)
+
+vec_prepend: LEMMA
+  FORALL(n: posnat, v: vecN(n), w: real, i: below(n + 1)):
+    vec_prepend(n, v, w)(i) = IF i = 0 THEN w ELSE v(i - 1) ENDIF
+
+init_rvec_dot_prepend: LEMMA
+  FORALL(n: posnat, v: vecN(n), w: real, k: upto(n)):
+    init_rvec_dot(vec_prepend(n, v, w), vec_prepend(n, v, w), k + 1) =
+      w * w + init_rvec_dot(v, v, k)
+
+vec_prepend_sqr_v: LEMMA
+  FORALL(n: posnat, v: vecN(n), w: real):
+    sqr_v(vec_prepend(n, v, w)) = w * w + sqr_v(v)
+
+init_rvec_dot_prepend_bilinear: LEMMA
+  FORALL(n: posnat, v1, v2: vecN(n), w1, w2: real, k: upto(n)):
+    init_rvec_dot(vec_prepend(n, v1, w1), vec_prepend(n, v2, w2), k + 1) =
+      w1 * w2 + init_rvec_dot(v1, v2, k)
+
+rvec_dot_prepend: LEMMA
+  FORALL(n: posnat, v1, v2: vecN(n), w1, w2: real):
+    rvec_dot(vec_prepend(n, v1, w1), vec_prepend(n, v2, w2)) = w1 * w2 + rvec_dot(v1, v2)
+
+%-- Extensionality and bounds on components -------------------------------
+
+seq_ext: LEMMA
+      FORALL (n: posnat, seq1, seq2: [below(n) -> real]):
+          (FORALL (i: below(n)): seq1(i) = seq2(i)) IMPLIES seq1 = seq2
+
+vec_extensionality: LEMMA
+  FORALL(n: posnat, v1,v2: vecN(n)):
+    (FORALL(i: below(n)): v1(i) = v2(i)) IMPLIES v1 = v2
+
+vec_prepend_sub: LEMMA
+  FORALL(n: posnat, v1, v2: vecN(n), w1, w2: real):
+    vec_prepend(n, v1, w1) - vec_prepend(n, v2, w2) = vec_prepend(n, v1 - v2, w1 - w2)
+
+real_add_inequality: LEMMA
+  FORALL(x,y: real): 0 <= y IMPLIES x <= x + y
+
+% The lemmas below compare a component and the squared norm:
+% v(i)^2 <= ||v||^2, and ||v||^2 <= n * bound when every v(i)^2 <= bound
+init_rvec_dot_inequality_helper: LEMMA
+  FORALL(v: rvec, k: posnat | k <= length(v)):
+    v`seq(k-1)*v`seq(k-1) <= init_rvec_dot(v, v, k)
+
+init_rvec_dot_inequality: LEMMA
+  FORALL(v: rvec, i, k: nat):
+  i < k AND k <= length(v) IMPLIES
+  v`seq(i)*v`seq(i) <= init_rvec_dot(v, v, k)
+
+component_dot_product_inequality: LEMMA
+  FORALL(n: posnat, v: vecN(n), i: below(n)):
+    v(i)*v(i) <= sqr_v(v)
+
+square_vec_component_epsilon: LEMMA
+    FORALL(n: posnat, v: vecN(n), i: below(n), epsilon: posreal):
+          rvec_dot(v, v) < epsilon IMPLIES
+          v(i) * v(i) < epsilon
+
+init_rvec_dot_bound_by_max: LEMMA
+  FORALL(v: rvec, k: nat, bound: nonneg_real):
+    k <= length(v) AND
+    (FORALL(i: below(k)): v`seq(i) * v`seq(i) <= bound) IMPLIES
+    init_rvec_dot(v, v, k) <= k * bound
+
+vecN_dot_component_bound_weak: LEMMA
+    FORALL(n: posnat, v: vecN(n), bound: nonneg_real):
+      (FORALL(i: below(n)): v(i)*v(i) <= bound) IMPLIES
+      sqr_v(v) <= n * bound
+
+%-- Standard basis vectors ------------------------------------------------
+
+% std_basis(n)(a) = e_a, the vector with 1 at index a and 0 elsewhere
+std_basis(n: posnat)(a: below(n)): rvecN(n) =
+    makevec(n, LAMBDA (k: below(n)): IF k = a THEN 1 ELSE 0 ENDIF)
+
+at_std_basis: LEMMA
+    FORALL (n: posnat, a: below(n), k: below(n)):
+      at(std_basis(n)(a), k) = (IF k = a THEN 1 ELSE 0 ENDIF)
+
+init_rvec_dot_std_basis: LEMMA
+    FORALL (k: nat):
+      FORALL (n: posnat, a, b: below(n)):
+        k <= n IMPLIES
+        init_rvec_dot(std_basis(n)(a), std_basis(n)(b), k) =
+          (IF a = b AND a < k THEN 1 ELSE 0 ENDIF)
+
+init_rvec_dot_std_basis_left: LEMMA
+    FORALL (k: nat):
+      FORALL (n: posnat, a: below(n), v: rvecN(n)):
+        k <= n IMPLIES
+        init_rvec_dot(std_basis(n)(a), v, k) =
+          (IF a < k THEN at(v, a) ELSE 0 ENDIF)
+
+% e_a . v = v(a)
+rvec_dot_std_basis_left: LEMMA
+    FORALL (n: posnat, a: below(n), v: rvecN(n)):
+      rvec_dot(std_basis(n)(a), v) = at(v, a)
+
+% e_a . e_b is 1 if a = b and 0 otherwise
+rvec_dot_std_basis: LEMMA
+    FORALL (n: posnat, a, b: below(n)):
+      rvec_dot(std_basis(n)(a), std_basis(n)(b)) = (IF a = b THEN 1 ELSE 0 ENDIF)
+
+%-- Example ---------------------------------------------------------------
+
+rvec_dot_example: LEMMA
+    LET a = makevec(3, [: 1, 2, 3 :]),
+        b = makevec(3, [: 2, 5, 6 :])
+    IN rvec_dot(a, b) = 30
+
+%-- Definiteness and entries ----------------------------------------------
+
+rvec_dot_self_zero_entries: LEMMA
+    FORALL (n: posnat, v: vecN(n)):
+      rvec_dot(v, v) = 0 IMPLIES (FORALL (i: below(n)): v(i) = 0)
+
+rvec_dot_self_zero: LEMMA
+    FORALL (n: posnat, v: vecN(n)):
+      rvec_dot(v, v) = 0 IMPLIES v = zero_vecN(n)
+
+rvec_dot_self_pos_strict: LEMMA
+    FORALL (n: posnat, v: vecN(n)):
+      v /= zero_vecN(n) IMPLIES rvec_dot(v, v) > 0
+
+at_rvec_add: LEMMA
+    FORALL (u: rvec, v: rvecN(length(u)), k: below(length(u))):
+      at(rvec_add(u, v), k) = at(u, k) + at(v, k)
+
+at_rvec_scale: LEMMA
+    FORALL (c: real, v: rvec, k: below(length(v))):
+      at(rvec_scale(c, v), k) = c * at(v, k)
+
+at_rvec_sub: LEMMA
+    FORALL (u: rvec, v: rvecN(length(u)), k: below(length(u))):
+      at(rvec_sub(u, v), k) = at(u, k) - at(v, k)
+
+%-- Identities for rvec_add and rvec_sub ----------------------------------
+
+% The infix + and - are separate declarations equal to rvec_add and
+% rvec_sub; the lemmas named *_named restate earlier ones with the names.
+init_rvec_dot_add_distributive_left_named: LEMMA
+    FORALL (k: nat):
+      FORALL (u, v, w: rvec):
+        length(u) = length(v) AND length(u) = length(w) AND k <= length(u) IMPLIES
+        init_rvec_dot(rvec_add(u, v), w, k) = init_rvec_dot(u, w, k) + init_rvec_dot(v, w, k)
+
+rvec_dot_add_distributive_left_named: LEMMA
+    FORALL (u, v, w: rvec):
+      length(u) = length(v) AND length(u) = length(w) IMPLIES
+      rvec_dot(rvec_add(u, v), w) = rvec_dot(u, w) + rvec_dot(v, w)
+
+rvec_extensionality: LEMMA
+    FORALL (n: nat, u, v: rvecN(n)):
+      (FORALL (k: below(n)): at(u, k) = at(v, k)) IMPLIES u = v
+
+at_makevec: LEMMA
+    FORALL (n: posnat, def: [below(n) -> real], i: below(n)):
+      at(makevec(n, def), i) = def(i)
+
+rvec_scale_zero: LEMMA
+    FORALL (n: posnat, v: vecN(n)): rvec_scale(0, v) = zero_vecN(n)
+
+% Holds for vectors of every length, including 0
+rvec_add_scale_zero: LEMMA
+    FORALL (X: rvec, Y: rvec | length(Y) = length(X)): rvec_add(X, rvec_scale(0, Y)) = X
+
+rvec_scale_one: LEMMA
+    FORALL (v: rvec): rvec_scale(1, v) = v
+
+rvec_add_zero_left: LEMMA
+    FORALL (n: posnat, v: vecN(n)): rvec_add(zero_vecN(n), v) = v
+
+rvec_add_zero_right: LEMMA
+    FORALL (n: posnat, v: vecN(n)): rvec_add(v, zero_vecN(n)) = v
+
+rvec_scale_add_distributive: LEMMA
+    FORALL (n: posnat, r, s: real, v: vecN(n)):
+      rvec_scale(r + s, v) = rvec_add(rvec_scale(r, v), rvec_scale(s, v))
+
+rvec_dot_add_distributive_right_named: LEMMA
+    FORALL (u: rvec, v: rvec, w: rvec | length(u) = length(v) AND length(w) = length(u)):
+      rvec_dot(w, rvec_add(u, v)) = rvec_dot(w, u) + rvec_dot(w, v)
+
+rvec_norm_zero_vec: LEMMA
+    FORALL (m: posnat): rvec_norm(zero_vecN(m)) = 0
+
+rvec_add_sub_cancel_named: LEMMA
+    FORALL (u: rvec, v: rvecN(length(u))):
+      rvec_add(rvec_sub(u, v), v) = u
+
+init_rvec_dot_distributive_left_named: LEMMA
+    FORALL (k: nat):
+      FORALL (u, v, w: rvec):
+        length(u) = length(v) AND length(u) = length(w) AND k <= length(u) IMPLIES
+        init_rvec_dot(rvec_sub(u, v), w, k) = init_rvec_dot(u, w, k) - init_rvec_dot(v, w, k)
+
+rvec_dot_distributive_left_named: LEMMA
+    FORALL (u, v, w: rvec):
+      length(u) = length(v) AND length(u) = length(w) IMPLIES
+      rvec_dot(rvec_sub(u, v), w) = rvec_dot(u, w) - rvec_dot(v, w)
+
+%________________________________________________________
+% "So I dropped out the quaternion altogether, and kept to pure
+%  scalar and vectors, using a very simple vectorial algebra in my
+%  papers from 1883 onward."
+%                                            - Oliver Heaviside
+
+  % ~The End~ %
+  END real_vector_ops

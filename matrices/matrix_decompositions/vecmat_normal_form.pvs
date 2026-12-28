@@ -1,0 +1,176 @@
+vecmat_normal_form: THEORY  % Ahoj
+%-------------------------------------------------------------------------
+% Tests of the strategy vecmat-close; each lemma is proved by one call.
+% They collect and cancel terms, cancel inverse pairs X Y = I and the
+% factors of orthogonal and invertible matrices (rmat_mult_cancel,
+% rmat_inverse), and, for an SVD A = U S V^T with S invertible, simplify
+% (A^T A)^-1 A^T to V S^-1 U^T and A (A^T A)^-1 A^T to U U^T.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     10/31/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_mult_distrib
+IMPORTING rmat_mult_assoc
+IMPORTING rmat_inverse
+
+%-- Collecting terms ------------------------------------------------------
+
+% 6 (A B + 7 D) - C + A, with the terms written in another order.
+collect_terms: LEMMA
+    FORALL (n: posnat, A, B, C, D: square_mat(n)):
+      rmat_add(rmat_add(rmat_scale(6, rmat_add(rmat_mult(A, B), rmat_scale(7, D))),
+                        rmat_scale(-1, C)),
+               A)
+      = rmat_add(rmat_add(A, rmat_scale(42, D)),
+                 rmat_add(rmat_scale(-1, C), rmat_scale(6, rmat_mult(A, B))))
+
+% (A + B)^T (A + B) - (A - B)^T (A - B) = 2 (A^T B + B^T A): the terms A^T A
+% and B^T B cancel.
+polarization: LEMMA
+    FORALL (m, n: posnat, A, B: matMN(m, n)):
+      rmat_add(rmat_mult(rmat_transpose(rmat_add(A, B)), rmat_add(A, B)),
+               rmat_scale(-1, rmat_mult(rmat_transpose(rmat_add(A, rmat_scale(-1, B))),
+                                        rmat_add(A, rmat_scale(-1, B)))))
+      = rmat_scale(2, rmat_add(rmat_mult(rmat_transpose(A), B),
+                               rmat_mult(rmat_transpose(B), A)))
+
+%-- Inverse pairs ---------------------------------------------------------
+
+% Inside a product.
+cancel_middle: LEMMA
+    FORALL (n: posnat, A, B, V: square_mat(n)):
+      rmat_mult(rmat_transpose(V), V) = identity_matrix(n) IMPLIES
+        rmat_mult(rmat_mult(A, rmat_transpose(V)), rmat_mult(V, B)) = rmat_mult(A, B)
+
+% At the end of a product.
+cancel_end: LEMMA
+    FORALL (n: posnat, A, U: square_mat(n)):
+      rmat_mult(rmat_transpose(U), U) = identity_matrix(n) IMPLIES
+        rmat_mult(A, rmat_mult(rmat_transpose(U), U)) = A
+
+% is_orthogonal?(V) states V V^T = I; V^T V = I follows for square V.
+cancel_orthogonal: LEMMA
+    FORALL (n: posnat, V: square_mat(n), x: rvecN(n)):
+      is_orthogonal?(V) IMPLIES
+        rmat_vec_mult(V, rmat_vec_mult(rmat_transpose(V), x)) = x AND
+        rmat_vec_mult(rmat_transpose(V), rmat_vec_mult(V, x)) = x
+
+% A right inverse of a square matrix is a left inverse, also transposed.
+cancel_square_inverse: LEMMA
+    FORALL (n: posnat, S, T: square_mat(n), x: rvecN(n)):
+      rmat_mult(S, T) = identity_matrix(n) IMPLIES
+        rmat_vec_mult(T, rmat_vec_mult(S, x)) = x AND
+        rmat_vec_mult(rmat_transpose(T), rmat_vec_mult(rmat_transpose(S), x)) = x
+
+% The inverse function rmat_inv.
+cancel_inverse: LEMMA
+    FORALL (n: posnat, A, B: square_mat(n)):
+      is_invertible?(A) IMPLIES
+        rmat_mult(rmat_inv(A), rmat_mult(A, B)) = B AND
+        rmat_mult(B, rmat_mult(A, rmat_inv(A))) = B AND
+        rmat_mult(rmat_transpose(rmat_inv(A)), rmat_mult(rmat_transpose(A), B)) = B
+
+% (V S V^T)^-1 = V S^-1 V^T for orthogonal V and invertible S.
+inverse_spectral: LEMMA
+    FORALL (n: posnat, S, V: square_mat(n)):
+      is_orthogonal?(V) AND is_invertible?(S) IMPLIES
+        rmat_inv(rmat_mult(rmat_mult(V, S), rmat_transpose(V))) =
+          rmat_mult(rmat_mult(V, rmat_inv(S)), rmat_transpose(V))
+
+%-- The SVD in the normal equations ---------------------------------------
+
+% x = V S^-1 U^T b satisfies the normal equations A^T A x = A^T b.
+svd_normal_equations: LEMMA
+    FORALL (m, n: posnat, U: matMN(m, n), S, V: square_mat(n), b: rvecN(m)):
+      rmat_mult(rmat_transpose(U), U) = identity_matrix(n) AND
+      is_orthogonal?(V) AND is_invertible?(S) IMPLIES
+        LET A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)),
+            x = rmat_vec_mult(rmat_mult(rmat_mult(V, rmat_inv(S)), rmat_transpose(U)), b)
+        IN rmat_vec_mult(rmat_transpose(A), rmat_vec_mult(A, x)) =
+             rmat_vec_mult(rmat_transpose(A), b)
+
+% (A^T A)^-1 A^T b = V S^-1 U^T b.
+svd_normal_equations_solution: LEMMA
+    FORALL (m, n: posnat, U: matMN(m, n), S, V: square_mat(n), b: rvecN(m)):
+      rmat_mult(rmat_transpose(U), U) = identity_matrix(n) AND
+      is_orthogonal?(V) AND is_invertible?(S) IMPLIES
+        LET A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+        IN rmat_vec_mult(rmat_inv(rmat_mult(rmat_transpose(A), A)),
+                         rmat_vec_mult(rmat_transpose(A), b)) =
+             rmat_vec_mult(rmat_mult(rmat_mult(V, rmat_inv(S)), rmat_transpose(U)), b)
+
+%-- Orthogonal and invertible factors -------------------------------------
+
+% U^T (U A V^T + 3 U B V^T) V - 3 B = A.
+orthogonal_collect: LEMMA
+    FORALL (n: posnat, A, B, U, V: square_mat(n)):
+      is_orthogonal?(U) AND is_orthogonal?(V) IMPLIES
+        rmat_add(rmat_mult(rmat_mult(rmat_transpose(U),
+                                     rmat_add(rmat_mult(rmat_mult(U, A), rmat_transpose(V)),
+                                              rmat_scale(3, rmat_mult(rmat_mult(U, B), rmat_transpose(V))))),
+                           V),
+                 rmat_scale(-3, B))
+        = A
+
+% ((U^T A V)(V^T B U))^-1 (U^T A B U) = I.
+inverse_of_product: LEMMA
+    FORALL (n: posnat, A, B, U, V: square_mat(n)):
+      is_orthogonal?(U) AND is_orthogonal?(V) AND
+      is_invertible?(A) AND is_invertible?(B) IMPLIES
+        rmat_mult(rmat_inv(rmat_mult(rmat_mult(rmat_mult(rmat_transpose(U), A), V),
+                                     rmat_mult(rmat_mult(rmat_transpose(V), B), U))),
+                  rmat_mult(rmat_mult(rmat_mult(rmat_transpose(U), A), B), U))
+        = identity_matrix(n)
+
+% (U A U^T)^-1 (U B U^T) (U A U^T) = U A^-1 B A U^T.
+similarity: LEMMA
+    FORALL (n: posnat, A, B, U: square_mat(n)):
+      is_orthogonal?(U) AND is_invertible?(A) IMPLIES
+        rmat_mult(rmat_mult(rmat_inv(rmat_mult(rmat_mult(U, A), rmat_transpose(U))),
+                            rmat_mult(rmat_mult(U, B), rmat_transpose(U))),
+                  rmat_mult(rmat_mult(U, A), rmat_transpose(U)))
+        = rmat_mult(rmat_mult(rmat_mult(rmat_mult(U, rmat_inv(A)), B), A), rmat_transpose(U))
+
+% The orthogonal projector P = A (A^T A)^-1 A^T onto the column space of A:
+% P P = P, P^T = P and P A = A.
+projector: LEMMA
+    FORALL (m, n: posnat, A: matMN(m, n)):
+      is_invertible?(rmat_mult(rmat_transpose(A), A)) IMPLIES
+        LET P = rmat_mult(rmat_mult(A, rmat_inv(rmat_mult(rmat_transpose(A), A))),
+                          rmat_transpose(A))
+        IN rmat_mult(P, P) = P AND rmat_transpose(P) = P AND rmat_mult(P, A) = A
+
+% (c U A V^T)^-1 U (A + c B) V^T - V A^-1 B V^T = (1/c) I: the inverse of a
+% scaled product, distributed over a sum, with terms that cancel.
+inverse_scaled_sum: LEMMA
+    FORALL (n: posnat, c: real, A, B, U, V: square_mat(n)):
+      c /= 0 AND is_orthogonal?(U) AND is_orthogonal?(V) AND is_invertible?(A) IMPLIES
+        rmat_add(rmat_mult(rmat_inv(rmat_scale(c, rmat_mult(rmat_mult(U, A), rmat_transpose(V)))),
+                           rmat_mult(rmat_mult(U, rmat_add(A, rmat_scale(c, B))), rmat_transpose(V))),
+                 rmat_scale(-1, rmat_mult(rmat_mult(rmat_mult(V, rmat_inv(A)), B), rmat_transpose(V))))
+        = rmat_scale(1 / c, identity_matrix(n))
+
+%-- The projector from an SVD ---------------------------------------------
+
+% A (A^T A)^-1 A^T = U U^T.
+svd_projector: LEMMA
+    FORALL (m, n: posnat, U: matMN(m, n), S, V: square_mat(n)):
+      rmat_mult(rmat_transpose(U), U) = identity_matrix(n) AND
+      is_orthogonal?(V) AND is_invertible?(S) IMPLIES
+        LET A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+        IN rmat_mult(rmat_mult(A, rmat_inv(rmat_mult(rmat_transpose(A), A))),
+                     rmat_transpose(A)) =
+             rmat_mult(U, rmat_transpose(U))
+
+%________________________________________________________
+% "Civilization advances by extending the number of important
+%  operations which we can perform without thinking about them."
+%                                      - Alfred North Whitehead
+
+  % ~The End~ %
+END vecmat_normal_form

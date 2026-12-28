@@ -1,0 +1,193 @@
+real_matrix_ops: THEORY  % Konnichiwa
+%-------------------------------------------------------------------------
+% Operations on real matrices: addition, scaling, transpose, negation,
+% the matrix product and the matrix-vector product (infix *) and the
+% Frobenius norm, with their basic properties: dimensions and entries,
+% extensionality, (A C)^T = C^T A^T, (A^T)^T = A and the algebra of +.
+%-------------------------------------------------------------------------
+% Written by:  Sydney Miller, Salisbury University
+% Created:     Summer 2026
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+
+  IMPORTING real_matrix_def
+  IMPORTING real_vector_ops
+  IMPORTING reals@top
+
+  m, m1, m2: VAR rmat
+  r, s: VAR real
+  i, j, k: VAR nat
+
+
+%-- Matrices with nonzero rows --------------------------------------------
+
+  % n x n matrices whose rows are all nonzero
+  nonzero_row_matrix(n: posnat): TYPE =
+    {M: matMN(n,n) | FORALL (i: below(n)): rvec_norm(row(M,i)) /= 0}
+
+%-- Basic operations ------------------------------------------------------
+
+  % Matrix addition (entrywise)
+  rmat_add(m1: rmat, m2: rmat | nrows(m1) = nrows(m2) AND ncols(m1) = ncols(m2)): rmat =
+    makematrix(nrows(m1), ncols(m1),
+      LAMBDA (i: below(nrows(m1)))(j: below(ncols(m1))):
+        at(m1, i, j) + at(m2, i, j))
+
+  % Scalar multiple r M
+  rmat_scale(r: real, m: rmat): rmat =
+    makematrix(nrows(m), ncols(m),
+      LAMBDA (i: below(nrows(m)))(j: below(ncols(m))):
+        r * at(m, i, j))
+
+  % Transpose M^T
+  rmat_transpose(m: rmat): rmat =
+    makematrix(ncols(m), nrows(m),
+      LAMBDA (i: below(ncols(m)))(j: below(nrows(m))):
+        at(m, j, i))
+
+  % A column of the transpose is the corresponding row of the original
+  col_rmat_transpose: LEMMA
+    FORALL (A: rmat, i: below(nrows(A))):
+      col(rmat_transpose(A), i) = row(A, i)
+
+  % A row of the transpose is the corresponding column of the original
+  row_rmat_transpose: LEMMA
+    FORALL (A: rmat, i: below(ncols(A))):
+      row(rmat_transpose(A), i) = col(A, i)
+
+  nrows_rmat_transpose: LEMMA
+    FORALL (M: rmat): nrows(rmat_transpose(M)) = ncols(M)
+
+  ncols_rmat_transpose: LEMMA
+    FORALL (M: rmat): ncols(rmat_transpose(M)) = nrows(M)
+
+  entry_rmat_transpose: LEMMA
+    FORALL (M: rmat, i: below(ncols(M)), j: below(nrows(M))):
+      at(rmat_transpose(M), i, j) = at(M, j, i)
+
+  % e_a . col(M, c) = M(a, c)
+  rvec_dot_std_basis_col: LEMMA
+    FORALL (M: rmat, a: below(nrows(M)), c: below(ncols(M))):
+      rvec_dot(std_basis(nrows(M))(a), col(M, c)) = at(M, a, c)
+
+  rvec_dot_scaled_std_basis_col: LEMMA
+    FORALL (s: real, M: rmat, a: below(nrows(M)), c: below(ncols(M))):
+      rvec_dot(rvec_scale(s, std_basis(nrows(M))(a)), col(M, c)) = s * at(M, a, c)
+
+  % Negation -M = (-1) M
+  rmat_neg(m: rmat): rmat =
+    rmat_scale(-1, m)
+
+  % The sum of the first i diagonal entries at(m, k, k), k < i
+  rmat_trace_partial(m: rmat | nrows(m) = ncols(m), i: upto(ncols(m))): RECURSIVE real =
+    IF i = 0 THEN 0
+    ELSE at(m, i-1, i-1) + rmat_trace_partial(m, i-1)
+    ENDIF
+  MEASURE i
+
+  % The trace: the sum of all diagonal entries at(m, k, k), k < n
+  rmat_trace(m: rmat | nrows(m) = ncols(m)): real =
+    rmat_trace_partial(m, ncols(m))
+
+%-- Multiplication and the Frobenius norm ---------------------------------
+
+  % Matrix product: entry (i, j) is row(m1, i) . col(m2, j); infix m1 * m2
+   rmat_mult(m1: rmat, m2: rmat | ncols(m1) = nrows(m2)): rmat =
+    makematrix(nrows(m1), ncols(m2),
+    LAMBDA (i: below(nrows(m1)))(j: below(ncols(m2))): rvec_dot(row(m1,i), col(m2, j)))
+
+  ; *(m1: rmat, m2: rmat | ncols(m1) = nrows(m2)): rmat = rmat_mult(m1,m2)
+
+  entry_rmat_mult: LEMMA
+    FORALL (Lmat: rmat, Rmat: rmat | ncols(Lmat) = nrows(Rmat), i: below(nrows(Lmat)), j: below(ncols(Rmat))):
+      at(rmat_mult(Lmat, Rmat), i, j) = rvec_dot(row(Lmat, i), col(Rmat, j))
+
+  nrows_rmat_mult: LEMMA
+    FORALL (Lmat: rmat, Rmat: rmat | ncols(Lmat) = nrows(Rmat)):
+      nrows(rmat_mult(Lmat, Rmat)) = nrows(Lmat)
+
+  ncols_rmat_mult: LEMMA
+    FORALL (Lmat: rmat, Rmat: rmat | ncols(Lmat) = nrows(Rmat)):
+      ncols(rmat_mult(Lmat, Rmat)) = ncols(Rmat)
+
+  % Two matrices of the same size with equal entries are equal
+  rmat_extensionality: LEMMA
+    FORALL (A, B: rmat):
+      nrows(A) = nrows(B) AND ncols(A) = ncols(B) AND
+      (FORALL (i: below(nrows(A)), j: below(ncols(A))): at(A, i, j) = at(B, i, j))
+      IMPLIES A = B
+
+  % rmat_extensionality for n x n matrices, with the indices in below(n)
+  rmat_extensionality_n: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, B: rmat | nrows(B) = n AND ncols(B) = n):
+      (FORALL (i, j: below(n)): at(A, i, j) = at(B, i, j)) IMPLIES A = B
+
+  rmat_transpose_of_mult: LEMMA
+    FORALL (A: rmat, C: rmat | ncols(A) = nrows(C)):
+      rmat_transpose(rmat_mult(A, C)) = rmat_mult(rmat_transpose(C), rmat_transpose(A))
+
+  rmat_transpose_of_scale: LEMMA
+    FORALL (c: real, M: rmat):
+      rmat_transpose(rmat_scale(c, M)) = rmat_scale(c, rmat_transpose(M))
+
+  % Matrix-vector product: entry i is row(m, i) . v; infix m * v
+   rmat_vec_mult(m: rmat, v: rvec | length(v) = ncols(m)): rvec =
+    (# length := nrows(m),
+        seq    := (LAMBDA (i: below(nrows(m))):
+                   rvec_dot(row(m, i), v))
+    #)
+  ; *(m: rmat, v: rvec | length(v) = ncols(m)): rvec = rmat_vec_mult(m,v)
+
+
+  % The sum of the squared norms of the rows i, ..., nrows(m) - 1
+  rmat_dot_rows(m: rmat, i: upto(nrows(m))): RECURSIVE nonneg_real =
+    IF i >= nrows(m) THEN
+      0
+    ELSE
+      rvec_dot(row(m,i), row(m,i)) + rmat_dot_rows(m, i + 1)
+    ENDIF
+  MEASURE nrows(m) - i
+
+  % Frobenius norm: the square root of the sum of the squared entries
+  rmat_frobenius_norm(m: rmat): nonneg_real =
+    sqrt(rmat_dot_rows(m,0))
+
+%-- Algebraic properties --------------------------------------------------
+
+  rmat_add_commutative: LEMMA
+    FORALL (m1: rmat, m2: rmat | nrows(m1) = nrows(m2) AND ncols(m1) = ncols(m2)): rmat_add(m1, m2) = rmat_add(m2, m1)
+
+  rmat_add_associative: LEMMA
+    FORALL (m1, m2: rmat , m3: rmat | nrows(m1) = nrows(m2) = nrows(m3) AND ncols(m1) = ncols(m2) = ncols(m3)):
+      rmat_add(rmat_add(m1, m2), m3) = rmat_add(m1, rmat_add(m2, m3))
+
+  rmat_scale_associative: LEMMA
+    FORALL (r, s: real, m: rmat):
+      rmat_scale(r, rmat_scale(s, m)) = rmat_scale(r * s, m)
+
+  rmat_transpose_involutive: LEMMA
+    FORALL (m: rmat): rmat_transpose(rmat_transpose(m)) = m
+
+  rmat_transpose_of_add: LEMMA
+    FORALL (m1: rmat, m2: rmat | nrows(m1) = nrows(m2) AND ncols(m1) = ncols(m2)):
+      rmat_transpose(rmat_add(m1, m2)) = rmat_add(rmat_transpose(m1), rmat_transpose(m2))
+
+  mat_vec_add_seq: LEMMA
+    FORALL ( A: rmat, x: rvec | length(x) = ncols(A), b: rvec | length(b) = nrows(A), i: below(nrows(A))):
+      (A * x + b)`seq(i) = rvec_dot(row(A, i), x) + at(b, i)
+
+  mat_vec_row_i: LEMMA
+    FORALL(m: rmat, x: rvec | length(x) = ncols(m), i: below(nrows(m))):
+      at((m * x), i) = rvec_dot(row(m, i), x)
+
+%________________________________________________________
+% "Strange as it may seem, the strength of mathematics lies in the
+%  avoidance of all unnecessary thoughts, in the utmost economy of
+%  thought-operations."
+%                                                  - Ernst Mach
+
+  % ~The End~ %
+END real_matrix_ops

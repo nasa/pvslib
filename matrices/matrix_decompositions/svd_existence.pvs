@@ -1,0 +1,258 @@
+svd_existence: THEORY  % Howdy
+%-------------------------------------------------------------------------
+% Existence of the thin SVD: every m x n matrix A with m >= n is
+% A = U S V^T, with U (m x n) having orthonormal columns, V (n x n)
+% orthogonal and S (n x n) diagonal with nonnegative entries.
+%   Main result: svd_existence
+%   Proof:       induction on n; for a top singular vector v, U_ext A V_ext =
+%                blkdiag_corner(||A v||, A') with orthogonal U_ext, V_ext.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/23/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_classes
+IMPORTING rmat_block_diag
+IMPORTING rmat_drop_corner
+IMPORTING svd_top_singular_vector
+IMPORTING svd_critical_point_orthogonality
+IMPORTING rvec_orthonormal_basis
+IMPORTING rmat_mult_assoc
+
+%-- Column and scalar matrices --------------------------------------------
+
+vec_as_col_mat(n: posnat, v: vecN(n)): rmat =
+    makematrix(n, 1, LAMBDA (i: below(n))(j: below(1)): at(v, i))
+
+nrows_vec_as_col_mat: LEMMA
+    FORALL (n: posnat, v: vecN(n)): nrows(vec_as_col_mat(n, v)) = n
+
+ncols_vec_as_col_mat: LEMMA
+    FORALL (n: posnat, v: vecN(n)): ncols(vec_as_col_mat(n, v)) = 1
+
+at_vec_as_col_mat: LEMMA
+    FORALL (n: posnat, v: vecN(n), i: below(n), j: below(1)):
+      at(vec_as_col_mat(n, v), i, j) = at(v, i)
+
+col_vec_as_col_mat: LEMMA
+    FORALL (n: posnat, v: vecN(n)): col(vec_as_col_mat(n, v), 0) = v
+
+scalar_mat(c: real): rmat =
+    makematrix(1, 1, [: [: c :] :])
+
+nrows_scalar_mat: LEMMA FORALL (c: real): nrows(scalar_mat(c)) = 1
+ncols_scalar_mat: LEMMA FORALL (c: real): ncols(scalar_mat(c)) = 1
+at_scalar_mat: LEMMA FORALL (c: real): at(scalar_mat(c), 0, 0) = c
+
+%-- Top singular triple ---------------------------------------------------
+
+% sigma = ||A v|| and u = A v / sigma (e_0 if sigma = 0), so A v = sigma u.
+svd_sigma(n: posnat, A: rmat | ncols(A) = n, v: rvecN(n)): nonneg_real =
+    rvec_norm(rmat_vec_mult(A, v))
+
+svd_u(n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)): rvecN(m) =
+    IF svd_sigma(n, A, v) = 0 THEN std_basis(m)(0)
+    ELSE rvec_scale(1 / svd_sigma(n, A, v), rmat_vec_mult(A, v))
+    ENDIF
+
+svd_u_unit: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)):
+      rvec_dot(svd_u(n, m, A, v), svd_u(n, m, A, v)) = 1
+
+svd_Av_eq_sigma_u: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)):
+      rmat_vec_mult(A, v) = rvec_scale(svd_sigma(n, A, v), svd_u(n, m, A, v))
+
+%-- Base case n = 1 -------------------------------------------------------
+
+rvec_dot_length1: LEMMA
+    FORALL (va: rvec, vb: rvec | len(va) = 1 AND len(vb) = 1):
+      rvec_dot(va, vb) = at(va, 0) * at(vb, 0)
+
+vec_as_col_mat_orthonormal: LEMMA
+    FORALL (m: posnat, v: rvecN(m) | rvec_dot(v, v) = 1):
+      is_orthonormal_cols?(vec_as_col_mat(m, v))
+
+scalar_mat_rect_diagonal_nonneg: LEMMA
+    FORALL (c: nonneg_real): rect_diagonal_nonneg?(scalar_mat(c))
+
+svd_existence_base: LEMMA
+    FORALL (m: posnat, A: rmat | nrows(A) = m AND ncols(A) = 1):
+      EXISTS (U, S, V: rmat):
+        nrows(U) = m AND ncols(U) = 1 AND is_orthonormal_cols?(U) AND
+        nrows(V) = 1 AND ncols(V) = 1 AND is_orthogonal?(V) AND
+        nrows(S) = 1 AND ncols(S) = 1 AND rect_diagonal_nonneg?(S) AND
+        A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+%-- Orthogonal completions ------------------------------------------------
+
+% orthonormal_basis(n)(v) of rvec_orthonormal_basis is symmetric and
+% orthogonal, and its row 0 is v when v is a unit vector.
+orthonormal_basis_two_sided: LEMMA
+    FORALL (n: posnat, v: rvecN(n)):
+      rmat_mult(rmat_transpose(orthonormal_basis(n)(v)), orthonormal_basis(n)(v)) = identity_matrix(n)
+
+nrows_orthonormal_basis: LEMMA
+    FORALL (n: posnat, v: rvecN(n)): nrows(orthonormal_basis(n)(v)) = n
+
+ncols_orthonormal_basis: LEMMA
+    FORALL (n: posnat, v: rvecN(n)): ncols(orthonormal_basis(n)(v)) = n
+
+orthonormal_basis_symmetric: LEMMA
+    FORALL (n: posnat, v: rvecN(n)): is_symmetric?(orthonormal_basis(n)(v))
+
+orthonormal_basis_row0: LEMMA
+    FORALL (n: posnat, v: rvecN(n)): rvec_dot(v, v) = 1 IMPLIES row(orthonormal_basis(n)(v), 0) = v
+
+orthonormal_basis_col_orthogonal_left: LEMMA
+    FORALL (n: posnat, w: rvecN(n) | rvec_dot(w, w) = 1, i: below(n) | i /= 0):
+      rvec_dot(w, col(orthonormal_basis(n)(w), i)) = 0
+
+orthonormal_basis_row_orthogonal_left: LEMMA
+    FORALL (n: posnat, w: rvecN(n) | rvec_dot(w, w) = 1, i: below(n) | i /= 0):
+      rvec_dot(w, row(orthonormal_basis(n)(w), i)) = 0
+
+orthonormal_basis_col_unit: LEMMA
+    FORALL (n: posnat, w: rvecN(n) | rvec_dot(w, w) = 1, i: below(n)):
+      rvec_dot(col(orthonormal_basis(n)(w), i), col(orthonormal_basis(n)(w), i)) = 1
+
+orthonormal_basis_involutive: LEMMA
+    FORALL (n: posnat, w: rvecN(n)):
+      rmat_mult(orthonormal_basis(n)(w), orthonormal_basis(n)(w)) = identity_matrix(n)
+
+% If ||A v|| = 0 for a top singular vector v, then A w = 0 for every w /= 0.
+svd_sigma_zero_implies_Aw_zero: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n,
+            v: rvecN(n) | rvec_dot(v, v) = 1 AND
+                           rvec_dot(rmat_vec_mult(A, v), rmat_vec_mult(A, v)) = sup_Ax_sqr(n, A),
+            w: rvecN(n) | rvec_dot(w, w) > 0):
+      svd_sigma(n, A, v) = 0 IMPLIES rmat_vec_mult(A, w) = zero_vecN(m)
+
+%-- Block form of U_ext A V_ext -------------------------------------------
+
+% U_ext A V_ext, with U_ext = orthonormal_basis(m)(u) and
+% V_ext = orthonormal_basis(n)(v).
+svd_B(n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)): rmat =
+    rmat_mult(orthonormal_basis(m)(svd_u(n, m, A, v)),
+              rmat_mult(A, orthonormal_basis(n)(v)))
+
+svd_B_def_unfold: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)):
+      svd_B(n, m, A, v) =
+        rmat_mult(orthonormal_basis(m)(svd_u(n, m, A, v)),
+                  rmat_mult(A, orthonormal_basis(n)(v)))
+
+svd_B_corner: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n,
+            v: rvecN(n) | rvec_dot(v, v) = 1):
+      at(svd_B(n, m, A, v), 0, 0) = svd_sigma(n, A, v)
+
+svd_B_col0_zero: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n,
+            v: rvecN(n) | rvec_dot(v, v) = 1,
+            i: below(m)):
+      i /= 0 IMPLIES at(svd_B(n, m, A, v), i, 0) = 0
+
+svd_B_row0_zero: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n,
+            v: rvecN(n) | rvec_dot(v, v) = 1 AND
+                           rvec_dot(rmat_vec_mult(A, v), rmat_vec_mult(A, v)) = sup_Ax_sqr(n, A),
+            j: below(n)):
+      j /= 0 IMPLIES at(svd_B(n, m, A, v), 0, j) = 0
+
+nrows_svd_B: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)):
+      nrows(svd_B(n, m, A, v)) = m
+
+ncols_svd_B: LEMMA
+    FORALL (n: posnat, m: posnat, A: rmat | nrows(A) = m AND ncols(A) = n, v: rvecN(n)):
+      ncols(svd_B(n, m, A, v)) = n
+
+svd_B_corner_block_form: LEMMA
+    FORALL (n: posnat | n > 1, m: posnat | m > 1, A: rmat | nrows(A) = m AND ncols(A) = n,
+            v: rvecN(n) | rvec_dot(v, v) = 1 AND
+                           rvec_dot(rmat_vec_mult(A, v), rmat_vec_mult(A, v)) = sup_Ax_sqr(n, A)):
+      is_corner_block_form?(svd_B(n, m, A, v)) AND
+      svd_B(n, m, A, v) = blkdiag_corner(svd_sigma(n, A, v), drop_first_row_col(svd_B(n, m, A, v)))
+
+%-- Reassembly ------------------------------------------------------------
+
+blkdiag_corner_orthonormal_cols: LEMMA
+    FORALL (M: rmat | nrows(M) > 0 AND ncols(M) > 0 AND is_orthonormal_cols?(M)):
+      is_orthonormal_cols?(blkdiag_corner(1, M))
+
+rmat_mult_orthonormal_cols: LEMMA
+    FORALL (P: rmat, Q: rmat | nrows(P) = ncols(P) AND nrows(P) > 0 AND
+                                rmat_mult(rmat_transpose(P), P) = identity_matrix(ncols(P)) AND
+                                is_orthonormal_cols?(Q) AND ncols(P) = nrows(Q)):
+      is_orthonormal_cols?(rmat_mult(P, Q))
+
+svd_existence_step_blkdiag_factor: LEMMA
+    FORALL (sig: real, U2: rmat, S2: rmat, V2: rmat |
+              nrows(U2) > 0 AND ncols(U2) > 0 AND
+              ncols(U2) = nrows(S2) AND nrows(S2) > 0 AND ncols(S2) > 0 AND
+              ncols(S2) = ncols(V2) AND nrows(V2) > 0 AND ncols(V2) > 0):
+      blkdiag_corner(sig, rmat_mult(rmat_mult(U2, S2), rmat_transpose(V2)))
+        = rmat_mult(rmat_mult(blkdiag_corner(1, U2), blkdiag_corner(sig, S2)),
+                    rmat_transpose(blkdiag_corner(1, V2)))
+
+% A = U S V^T from a factorization U2 S2 V2^T of the block A', for U_ext
+% and V_ext with U_ext^2 = I, V_ext^2 = I and V_ext symmetric.
+svd_existence_step_reconstruct: LEMMA
+    FORALL (m: posnat, n: posnat | m > 1 AND n > 1,
+            A: rmat | nrows(A) = m AND ncols(A) = n,
+            Uext: rmat | nrows(Uext) = m AND ncols(Uext) = m AND
+                          rmat_mult(Uext, Uext) = identity_matrix(m),
+            Vext: rmat | nrows(Vext) = n AND ncols(Vext) = n AND
+                          rmat_mult(Vext, Vext) = identity_matrix(n) AND
+                          Vext = rmat_transpose(Vext),
+            sig: real, U2: rmat, S2: rmat, V2: rmat |
+              nrows(U2) = m - 1 AND ncols(U2) = n - 1 AND
+              nrows(S2) = n - 1 AND ncols(S2) = n - 1 AND
+              nrows(V2) = n - 1 AND ncols(V2) = n - 1 AND
+              rmat_mult(Uext, rmat_mult(A, Vext)) =
+                blkdiag_corner(sig, rmat_mult(rmat_mult(U2, S2), rmat_transpose(V2)))):
+      A = rmat_mult(rmat_mult(rmat_mult(Uext, blkdiag_corner(1, U2)), blkdiag_corner(sig, S2)),
+                    rmat_transpose(rmat_mult(Vext, blkdiag_corner(1, V2))))
+
+%-- Main theorem ----------------------------------------------------------
+
+% The induction step, with the induction hypothesis as a premise.
+svd_existence_step: LEMMA
+    FORALL (n: posnat | n > 1):
+      (FORALL (m2: posnat | m2 >= n - 1, A2: rmat | nrows(A2) = m2 AND ncols(A2) = n - 1):
+         EXISTS (U2, S2, V2: rmat):
+           nrows(U2) = m2 AND ncols(U2) = n - 1 AND is_orthonormal_cols?(U2) AND
+           nrows(V2) = n - 1 AND ncols(V2) = n - 1 AND is_orthogonal?(V2) AND
+           nrows(S2) = n - 1 AND ncols(S2) = n - 1 AND rect_diagonal_nonneg?(S2) AND
+           A2 = rmat_mult(rmat_mult(U2, S2), rmat_transpose(V2)))
+      IMPLIES
+      (FORALL (m: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+         EXISTS (U, S, V: rmat):
+           nrows(U) = m AND ncols(U) = n AND is_orthonormal_cols?(U) AND
+           nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+           nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S) AND
+           A = rmat_mult(rmat_mult(U, S), rmat_transpose(V)))
+
+svd_existence: LEMMA
+    FORALL (n: posnat):
+      FORALL (m: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+        EXISTS (U, S, V: rmat):
+          nrows(U) = m AND ncols(U) = n AND is_orthonormal_cols?(U) AND
+          nrows(V) = n AND ncols(V) = n AND is_orthogonal?(V) AND
+          nrows(S) = n AND ncols(S) = n AND rect_diagonal_nonneg?(S) AND
+          A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+%________________________________________________________
+% "Such conceptions unite, as it were, into an organic whole
+%  countless problems which otherwise would remain isolated and
+%  require for their separate solution more or less application of
+%  inventive genius."
+%                                        - Carl Friedrich Gauss
+
+  % ~The End~ %
+END svd_existence

@@ -1,0 +1,122 @@
+lu_elementary_row_ops: THEORY  % Bonjour
+%-------------------------------------------------------------------------
+% The elementary row operations on an n x n matrix (swap rows i and j,
+% scale row i by c /= 0, add c times row j to row i) and their elementary
+% matrices E_swap, E_scale and E_axpy: multiplying M on the left by an
+% elementary matrix performs the row operation on M.
+%   Main results: mult_E_swap_left, mult_E_scale_left, mult_E_axpy_left
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/17/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING real_matrix_ops
+IMPORTING matrix_inverse_def
+IMPORTING triangular_solve
+IMPORTING lu_permutation_matrices
+
+%-- Row operations --------------------------------------------------------
+
+rmat_swap_rows(n: posnat)(M: square_mat(n), i: below(n), j: below(n)): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(c: below(n)):
+        IF r = i THEN at(M, j, c)
+        ELSIF r = j THEN at(M, i, c)
+        ELSE at(M, r, c) ENDIF)
+
+rmat_scale_row(n: posnat)(M: square_mat(n), i: below(n), c: nzreal): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(col: below(n)):
+        IF r = i THEN c * at(M, r, col) ELSE at(M, r, col) ENDIF)
+
+rmat_add_scaled_row(n: posnat)(M: square_mat(n), i: below(n), j: below(n), c: real): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(col: below(n)):
+        IF r = i THEN at(M, i, col) + c * at(M, j, col) ELSE at(M, r, col) ENDIF)
+
+%-- Elementary matrices ---------------------------------------------------
+
+E_swap(n: posnat)(i: below(n), j: below(n)): square_mat(n) =
+    perm_to_mat(n)(swap_perm(n, i, j))
+
+% Unfolds E_swap by one level, without expanding swap_perm
+E_swap_def: LEMMA
+    FORALL (n: posnat, i: below(n), j: below(n)):
+      E_swap(n)(i, j) = perm_to_mat(n)(swap_perm(n, i, j))
+
+E_scale(n: posnat)(i: below(n), c: nzreal): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(col: below(n)):
+        IF r = col THEN (IF r = i THEN c ELSE 1 ENDIF) ELSE 0 ENDIF)
+
+% The identity with c in entry (i, j)
+E_axpy(n: posnat)(i: below(n), j: below(n), c: real | i /= j): square_mat(n) =
+    makematrix(n, n,
+      LAMBDA (r: below(n))(col: below(n)):
+        IF r = col THEN 1
+        ELSIF r = i AND col = j THEN c
+        ELSE 0 ENDIF)
+
+%-- Rows of the elementary matrices and entries of the products -----------
+
+% Each entry_E_* lemma gives entry (r, c) of E M as row r of E dotted
+% with column c of M.
+
+row_E_swap: LEMMA
+    FORALL (n: posnat, i: below(n), j: below(n), r: below(n)):
+      row(E_swap(n)(i, j), r) =
+        std_basis(n)(IF r = i THEN j ELSIF r = j THEN i ELSE r ENDIF)
+
+entry_E_swap: LEMMA
+    FORALL (n: posnat, i: below(n), j: below(n), M: rmat, r: below(n), c: below(n)):
+      nrows(M) = n AND ncols(M) = n IMPLIES
+      rvec_dot(row(E_swap(n)(i, j), r), col(M, c)) =
+        (IF r = i THEN at(M, j, c) ELSIF r = j THEN at(M, i, c) ELSE at(M, r, c) ENDIF)
+
+row_E_scale: LEMMA
+    FORALL (n: posnat, i: below(n), c: nzreal, r: below(n)):
+      row(E_scale(n)(i, c), r) = (IF r = i THEN c ELSE 1 ENDIF) * std_basis(n)(r)
+
+entry_E_scale: LEMMA
+    FORALL (n: posnat, i: below(n), c: nzreal, M: rmat, r: below(n), col: below(n)):
+      nrows(M) = n AND ncols(M) = n IMPLIES
+      rvec_dot(row(E_scale(n)(i, c), r), col(M, col)) =
+        (IF r = i THEN c * at(M, r, col) ELSE at(M, r, col) ENDIF)
+
+row_E_axpy: LEMMA
+    FORALL (n: posnat, i: below(n), j: below(n), c: real | i /= j, r: below(n)):
+      row(E_axpy(n)(i, j, c), r) =
+        (IF r = i THEN std_basis(n)(i) + c * std_basis(n)(j) ELSE std_basis(n)(r) ENDIF)
+
+entry_E_axpy: LEMMA
+    FORALL (n: posnat, i: below(n), j: below(n), c: real | i /= j, M: rmat,
+            r: below(n), col: below(n)):
+      nrows(M) = n AND ncols(M) = n IMPLIES
+      rvec_dot(row(E_axpy(n)(i, j, c), r), col(M, col)) =
+        (IF r = i THEN at(M, i, col) + c * at(M, j, col) ELSE at(M, r, col) ENDIF)
+
+%-- Left multiplication performs the row operation ------------------------
+
+mult_E_swap_left: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), j: below(n)):
+      rmat_mult(E_swap(n)(i, j), M) = rmat_swap_rows(n)(M, i, j)
+
+mult_E_scale_left: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), c: nzreal):
+      rmat_mult(E_scale(n)(i, c), M) = rmat_scale_row(n)(M, i, c)
+
+mult_E_axpy_left: LEMMA
+    FORALL (n: posnat, M: square_mat(n), i: below(n), j: below(n), c: real | i /= j):
+      rmat_mult(E_axpy(n)(i, j, c), M) = rmat_add_scaled_row(n)(M, i, j, c)
+
+%________________________________________________________
+% "Few persons care to study logic, because everybody conceives
+%  himself to be proficient enough in the art of reasoning already."
+%                                      - Charles Sanders Peirce
+
+  % ~The End~ %
+END lu_elementary_row_ops

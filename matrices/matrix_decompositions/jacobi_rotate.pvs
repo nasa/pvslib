@@ -1,0 +1,166 @@
+jacobi_rotate: THEORY  % Salve
+%-------------------------------------------------------------------------
+% One rotation of one-sided Jacobi: jacobi_rotate(A, p, q) replaces the
+% columns a_p, a_q of A by c a_p - s a_q and s a_p + c a_q (c, s of
+% jacobi_rotation_algebra), and is A when gamma = a_p . a_q = 0.  The new
+% columns p and q are orthogonal, and (a_p . a_r)^2 + (a_q . a_r)^2
+% (r /= p, q) and ||a_p||^2 + ||a_q||^2 do not change.
+%   Main results: jacobi_rotate_zeros_pair, jacobi_rotate_preserves_cross_sq,
+%                 jacobi_rotate_preserves_diag_sum
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/24/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_rotation_algebra
+IMPORTING real_matrix_ops
+IMPORTING real_vector_ops
+
+%-- Helper facts ----------------------------------------------------------
+
+rvec_dot_add_distributive_right: LEMMA
+    FORALL (u, v, w: rvec):
+      length(u) = length(v) AND length(u) = length(w) IMPLIES
+      rvec_dot(u, v + w) = rvec_dot(u, v) + rvec_dot(u, w)
+
+%-- Replacing a column ----------------------------------------------------
+
+% M with column j replaced by w (rows beyond the length of w unchanged).
+rmat_update_col(M: rmat, j: nat, w: rvec): rmat =
+    makematrix(nrows(M), ncols(M),
+      LAMBDA (r: below(nrows(M)))(c: below(ncols(M))):
+        IF c = j AND r < length(w) THEN at(w, r) ELSE at(M, r, c) ENDIF)
+
+at_rmat_update_col_same: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c = j AND r < length(w) IMPLIES at(rmat_update_col(M, j, w), r, c) = at(w, r)
+
+at_rmat_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c /= j IMPLIES at(rmat_update_col(M, j, w), r, c) = at(M, r, c)
+
+nrows_rmat_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): nrows(rmat_update_col(M, j, w)) = nrows(M)
+
+ncols_rmat_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): ncols(rmat_update_col(M, j, w)) = ncols(M)
+
+col_rmat_update_col_same: LEMMA
+    FORALL (M: rmat, j: below(ncols(M)), w: vecN(nrows(M))): col(rmat_update_col(M, j, w), j) = w
+
+col_rmat_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, c: below(ncols(M))):
+      c /= j IMPLIES col(rmat_update_col(M, j, w), c) = col(M, c)
+
+%-- The rotation ----------------------------------------------------------
+
+jacobi_rotate(A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q): rmat =
+    LET alpha = rvec_dot(col(A, p), col(A, p)),
+        beta  = rvec_dot(col(A, q), col(A, q)),
+        gamma = rvec_dot(col(A, p), col(A, q))
+    IN IF gamma = 0 THEN A
+       ELSE LET zeta = (beta - alpha) / (2 * gamma),
+                c = jacobi_c(zeta),
+                s = jacobi_s(zeta),
+                newp = rvec_scale(c, col(A, p)) + rvec_scale(-s, col(A, q)),
+                newq = rvec_scale(s, col(A, p)) + rvec_scale(c, col(A, q))
+            IN rmat_update_col(rmat_update_col(A, p, newp), q, newq)
+       ENDIF
+
+nrows_jacobi_rotate: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      nrows(jacobi_rotate(A, p, q)) = nrows(A)
+
+ncols_jacobi_rotate: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      ncols(jacobi_rotate(A, p, q)) = ncols(A)
+
+col_jacobi_rotate_other: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q,
+            r: below(ncols(A)) | r /= p AND r /= q):
+      col(jacobi_rotate(A, p, q), r) = col(A, r)
+
+%-- Rotated columns -------------------------------------------------------
+
+col_jacobi_rotate_p_nonzero: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN col(jacobi_rotate(A, p, q), p) = rvec_scale(cc, col(A, p)) + rvec_scale(-ss, col(A, q))
+
+col_jacobi_rotate_q_nonzero: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+      LET alpha = rvec_dot(col(A, p), col(A, p)), beta = rvec_dot(col(A, q), col(A, q)),
+          gamma = rvec_dot(col(A, p), col(A, q)), zeta = (beta - alpha) / (2 * gamma),
+          cc = jacobi_c(zeta), ss = jacobi_s(zeta)
+      IN col(jacobi_rotate(A, p, q), q) = rvec_scale(ss, col(A, p)) + rvec_scale(cc, col(A, q))
+
+rvec_dot_zero_rows: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | nrows(A) = 0):
+      rvec_dot(col(A, p), col(A, q)) = 0
+
+gamma_nonzero_implies_positive: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      rvec_dot(col(A, p), col(A, q)) /= 0 IMPLIES
+        nrows(A) > 0 AND
+        rvec_dot(col(A, p), col(A, p)) /= 0 AND
+        rvec_dot(col(A, q), col(A, q)) /= 0
+
+%-- Orthogonality of the rotated pair -------------------------------------
+
+jacobi_rotate_pair_zero: LEMMA
+    FORALL (n: posnat, u: rvecN(n), v: rvecN(n) | rvec_dot(u, v) /= 0):
+      LET alpha = rvec_dot(u, u), beta = rvec_dot(v, v), gamma = rvec_dot(u, v),
+          zt = (beta - alpha) / (2 * gamma), cc = jacobi_c(zt), ss = jacobi_s(zt)
+      IN rvec_dot(rvec_scale(cc, u) + rvec_scale(-ss, v),
+                  rvec_scale(ss, u) + rvec_scale(cc, v)) = 0
+
+jacobi_rotate_zeros_pair: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      rvec_dot(col(jacobi_rotate(A, p, q), p), col(jacobi_rotate(A, p, q), q)) = 0
+
+%-- Invariants ------------------------------------------------------------
+
+% The vector forms, for any (cc, ss) with cc^2 + ss^2 = 1.
+jacobi_rotate_pair_cross_sq: LEMMA
+    FORALL (n: posnat, u: rvecN(n), v: rvecN(n), r: rvecN(n), cc: real, ss: real
+            | sq(cc) + sq(ss) = 1):
+      sq(rvec_dot(rvec_scale(cc, u) + rvec_scale(-ss, v), r)) +
+      sq(rvec_dot(rvec_scale(ss, u) + rvec_scale(cc, v), r)) =
+        sq(rvec_dot(u, r)) + sq(rvec_dot(v, r))
+
+jacobi_rotate_pair_diag_sum: LEMMA
+    FORALL (n: posnat, u: rvecN(n), v: rvecN(n), cc: real, ss: real
+            | sq(cc) + sq(ss) = 1):
+      rvec_dot(rvec_scale(cc, u) + rvec_scale(-ss, v), rvec_scale(cc, u) + rvec_scale(-ss, v)) +
+      rvec_dot(rvec_scale(ss, u) + rvec_scale(cc, v), rvec_scale(ss, u) + rvec_scale(cc, v)) =
+        rvec_dot(u, u) + rvec_dot(v, v)
+
+jacobi_rotate_preserves_cross_sq: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q,
+            r: below(ncols(A)) | r /= p AND r /= q):
+      sq(rvec_dot(col(jacobi_rotate(A, p, q), p), col(A, r))) +
+      sq(rvec_dot(col(jacobi_rotate(A, p, q), q), col(A, r))) =
+        sq(rvec_dot(col(A, p), col(A, r))) + sq(rvec_dot(col(A, q), col(A, r)))
+
+jacobi_rotate_preserves_diag_sum: LEMMA
+    FORALL (A: rmat, p: below(ncols(A)), q: below(ncols(A)) | p /= q):
+      rvec_dot(col(jacobi_rotate(A, p, q), p), col(jacobi_rotate(A, p, q), p)) +
+      rvec_dot(col(jacobi_rotate(A, p, q), q), col(jacobi_rotate(A, p, q), q)) =
+        rvec_dot(col(A, p), col(A, p)) + rvec_dot(col(A, q), col(A, q))
+
+%________________________________________________________
+% "The concept of rotation led to geometrical exponential
+%  magnitudes, to the analysis of angles and of trigonometric
+%  functions, etc."
+%                                           - Hermann Grassmann
+
+  % ~The End~ %
+END jacobi_rotate

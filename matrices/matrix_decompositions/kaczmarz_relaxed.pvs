@@ -1,0 +1,337 @@
+kaczmarz_relaxed: THEORY  % Jambo
+%-------------------------------------------------------------------------
+% Part of a previous development (the convergence of the Kaczmarz
+% method), not of this development. It is included because this
+% development depends on the theories of the previous development.
+%-------------------------------------------------------------------------
+% Kaczmarz's closing remark (Eq. 6.1.10): the rows need not be normalized.
+% The Kaczmarz method with the raw rows a_i and entries b_i,
+% x_new = x - a_i (a_i . x + b_i), converges to the unique solution from
+% every starting point when every row has ||a_i||^2 < 2 (relaxed_ok?).
+%   Main result: kaczmarz_convergence_relaxed (Kaczmarz 1937)
+%   Proof:       as in kaczmarz, with the squared error lowered by
+%                (2 - ||a_i||^2) L^2 in each step.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA
+%              Sydney Miller, Salisbury University
+% Created:     08/04/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING reals@top
+IMPORTING vector_def[real]
+IMPORTING real_vector_ops
+IMPORTING matrix_def
+IMPORTING real_matrix_ops
+IMPORTING real_vector_def
+IMPORTING linear_system_def
+IMPORTING mv_analysis@subsequences
+IMPORTING vector_sequence
+IMPORTING kaczmarz
+
+%-- Kaczmarz iteration with raw rows --------------------------------------
+
+% Every row has ||a_i||^2 < 2, the condition c_i < 2 of Eq. 6.1.10
+relaxed_ok?(n: posnat)(A: nonzero_row_matrix(n)): bool =
+  FORALL(i: below(n)): sqr_v(row(A, i)) < 2
+
+% Kaczmarz step with a row a of any length; for a = a_i it is the step with
+% the unit row a_i / ||a_i|| and relaxation parameter ||a_i||^2
+kacz_update_relaxed(n: nat)(a: vecN(n), x: vecN(n), bi: real): vecN(n) =
+    x - (a * ((a * x) + bi))
+
+% The iterates: step j uses row mod(j, n) and entry b(mod(j, n))
+ kacz_itr_relaxed(n: posnat)(j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n))): RECURSIVE vecN(n) =
+   IF j = 0 THEN x0
+    ELSE
+      LET a = row(A, mod(j,n)),
+          bi = at(b, mod(j,n))
+      IN
+      kacz_update_relaxed(n)(a, kacz_itr_relaxed(n)(j-1, A, x0, b), bi)
+   ENDIF
+ MEASURE j
+
+% The iterate after K full passes over the n rows, starting from x0
+kacz_epoch_relaxed(n: posnat)(K: nat, A: nonzero_row_matrix(n),(x0, b: vecN(n))): vecN(n) =
+  kacz_itr_relaxed(n)(K*n, A, x0, b)
+
+%-- One step --------------------------------------------------------------
+
+% Eq. 6.1.4, for any vector a
+kacz_update_error_relaxed: LEMMA
+  FORALL(n: posnat, a: vecN(n), x, x_goal: vecN(n), bi: real):
+    LET L = ((a * x) + bi), x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      x_new - x_goal = x - x_goal - a * L
+
+real_nonneg_mult_pos: LEMMA
+  FORALL(y: real, g: real): y >= 0 AND g > 0 IMPLIES g * y >= 0
+
+sqr_v_vec_scale: LEMMA
+  FORALL(n: posnat, a: vecN(n), L: real):
+    sqr_v(a * L) = sqr_v(a) * L * L
+
+% L = a_i . x + b_i, the residual of equation i at x
+property_L_relaxed: LEMMA
+  FORALL(n: posnat, A: nonzero_row_matrix(n), x, b: vecN(n), x_goal: (solves?(n)(A,b)), i: below(n)):
+    LET a = row(A, i),
+          bi = at(b, i),
+          L = ((a * x) + bi) IN
+      a * (x - x_goal) = L
+
+% The step has squared length ||a_i||^2 L^2
+property_L2_relaxed: LEMMA
+  FORALL(n: posnat, i: below(n), A: nonzero_row_matrix(n), x, b: vecN(n), x_goal: (solves?(n)(A,b))):
+    LET a = row(A, i),
+          bi = at(b, i),
+          L = ((a * x) + bi),
+          x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      sqr_v(x_new - x) = sqr_v(a) * L * L
+
+%-- Equations of Kaczmarz's paper -----------------------------------------
+
+% Eq. 6.1.5, first form
+kacz_update_error_expansion_relaxed: LEMMA
+  FORALL(n: posnat, i: below(n), A: nonzero_row_matrix(n), x, b: vecN(n), x_goal: (solves?(n)(A,b))):
+    LET a = row(A, i),
+          bi = at(b, i),
+          L = ((a * x) + bi),
+          x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      sqr_v(x_new - x_goal) = sqr_v(x - x_goal) - (2 * L) * (x - x_goal) * a + sqr_v(a * L)
+
+% Eq. 6.1.5, second form, with the factor ||a_i||^2 in place of 1
+kacz_update_error_expansion_simplified_relaxed: LEMMA
+  FORALL(n: posnat, i: below(n), A: nonzero_row_matrix(n), x, b: vecN(n), x_goal: (solves?(n)(A,b))):
+    LET a = row(A, i),
+        bi = at(b, i),
+        L = ((a * x) + bi),
+        x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      sqr_v(x_new - x_goal) = sqr_v(x - x_goal) + sqr_v(a) * L * L - (2 * L) * (a * (x - x_goal))
+
+% Eq. 6.1.10; under relaxed_ok? the decrease (2 - ||a_i||^2) L^2 is >= 0
+kacz_squared_identity_relaxed: LEMMA
+  FORALL(n: posnat, i: below(n), A: nonzero_row_matrix(n), x, b: vecN(n), x_goal: (solves?(n)(A,b))):
+    LET a = row(A, i),
+          bi = at(b, i),
+          L = ((a * x) + bi),
+          x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      sqr_v(x_new - x_goal) = sqr_v(x - x_goal) - (2 - sqr_v(a)) * L * L
+
+%-- Sum of the weighted squared residuals ---------------------------------
+
+% The residual of the step from kacz_itr_relaxed(j) to kacz_itr_relaxed(j+1)
+kacz_L_relaxed(n: posnat)(j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n))): real =
+  LET a = row(A, mod(j + 1, n)),
+      bi = at(b, mod(j + 1, n)),
+      x = kacz_itr_relaxed(n)(j, A, x0, b) IN
+    (a * x) + bi
+
+% Eq. 6.1.10 along the iterates
+kacz_squared_identity_step_relaxed: LEMMA
+  FORALL(n: posnat, j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    squared_error(n)(kacz_itr_relaxed(n)(j + 1, A, x0, b), x_goal) =
+      squared_error(n)(kacz_itr_relaxed(n)(j, A, x0, b), x_goal) -
+        (2 - sqr_v(row(A, mod(j + 1, n)))) * kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b)
+
+% The sum of the weighted squared residuals (2 - ||a||^2) L^2 of the first
+% j steps
+cum_sqr_L_relaxed(n: posnat)(j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n))): RECURSIVE real =
+  IF j = 0 THEN 0
+   ELSE cum_sqr_L_relaxed(n)(j - 1, A, x0, b) +
+          (2 - sqr_v(row(A, mod(j, n)))) * kacz_L_relaxed(n)(j - 1, A, x0, b) * kacz_L_relaxed(n)(j - 1, A, x0, b)
+  ENDIF
+MEASURE j
+
+% Eq. 6.1.10 summed over the first j steps
+kacz_telescoping_relaxed: LEMMA
+  FORALL(n: posnat, j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    squared_error(n)(kacz_itr_relaxed(n)(j, A, x0, b), x_goal) =
+      squared_error(n)(x0, x_goal) - cum_sqr_L_relaxed(n)(j, A, x0, b)
+
+% Under relaxed_ok? every term of the sum is nonnegative
+cum_sqr_L_relaxed_nonneg: LEMMA
+  FORALL(n: posnat, j: nat, A: (relaxed_ok?(n)), (x0, b: vecN(n))):
+    cum_sqr_L_relaxed(n)(j, A, x0, b) >= 0
+
+% The bound behind Eq. 6.1.9
+cum_sqr_L_bounded_relaxed: LEMMA
+  FORALL(n: posnat, j: nat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    cum_sqr_L_relaxed(n)(j, A, x0, b) <= squared_error(n)(x0, x_goal)
+
+%-- Monotonicity of the squared error -------------------------------------
+
+squared_error_update_decrease_relaxed: LEMMA
+  FORALL(n: posnat, i: below(n), A: (relaxed_ok?(n)), x, b: vecN(n), x_goal: (solves?(n)(A,b))):
+    LET a = row(A, i),
+          bi = at(b, i),
+          L = ((a * x) + bi),
+          x_new = kacz_update_relaxed(n)(a, x, bi) IN
+      squared_error(n)(x_new, x_goal) <= squared_error(n)(x, x_goal)
+
+squared_error_itr_decrease_relaxed: LEMMA
+  FORALL(n: posnat, j: nat, A: (relaxed_ok?(n)), (x, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+      squared_error(n)(kacz_itr_relaxed(n)(j, A, x, b), x_goal) >= squared_error(n)(kacz_itr_relaxed(n)(j + 1, A, x, b), x_goal)
+
+squared_error_itr_decrease_arb_relaxed: LEMMA
+  FORALL(n: posnat, j,j2: nat, A: (relaxed_ok?(n)), (x, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+          j2 >= j IMPLIES
+      squared_error(n)(kacz_itr_relaxed(n)(j, A, x, b), x_goal) >= squared_error(n)(kacz_itr_relaxed(n)(j2, A, x, b), x_goal)
+
+%-- Bounded iterates and a convergent epoch subsequence -------------------
+
+kacz_itr_seq_relaxed(n: posnat)(A: nonzero_row_matrix(n), (x0, b: vecN(n))): vec_seq(n) =
+  LAMBDA(j: nat): kacz_itr_relaxed(n)(j, A, x0, b)
+
+kacz_epoch_seq_relaxed(n: posnat)(A: nonzero_row_matrix(n), (x0, b: vecN(n))): vec_seq(n) =
+  LAMBDA(K: nat): kacz_epoch_relaxed(n)(K, A, x0, b)
+
+kacz_itr_seq_bounded_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    bounded_vec_seq?(n)(kacz_itr_seq_relaxed(n)(A, x0, b))
+
+kacz_epoch_seq_bounded_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    bounded_vec_seq?(n)(kacz_epoch_seq_relaxed(n)(A, x0, b))
+
+% Bolzano-Weierstrass applied to the epoch sequence
+kacz_epoch_accumulation_point_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    EXISTS(s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n)):
+      convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L)
+
+%-- Residuals and steps tend to 0 -----------------------------------------
+
+cum_sqr_L_seq_relaxed(n: posnat)(A: nonzero_row_matrix(n), (x0, b: vecN(n))): sequence[real] =
+  LAMBDA(j: nat): cum_sqr_L_relaxed(n)(j, A, x0, b)
+
+cum_sqr_L_seq_relaxed_increasing: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n))):
+    increasing?(cum_sqr_L_seq_relaxed(n)(A, x0, b))
+
+cum_sqr_L_seq_relaxed_bounded_above: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    bounded_above?(cum_sqr_L_seq_relaxed(n)(A, x0, b))
+
+% A uniform bound 2 - ||a_i||^2 >= delta > 0 over the rows i < k
+% (induction on k); min_gap_relaxed is the case k = n
+min_gap_below_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), k: nat):
+    k <= n IMPLIES
+    EXISTS(delta: posreal): FORALL(i: below(k)): 2 - sqr_v(row(A, i)) >= delta
+
+min_gap_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n))):
+    EXISTS(delta: posreal): FORALL(i: below(n)): 2 - sqr_v(row(A, i)) >= delta
+
+cnv_seq_squeeze_scaled: LEMMA
+  FORALL(u, v: sequence[real], c: posreal):
+    (FORALL(j: nat): 0 <= u(j) AND c * u(j) <= v(j)) AND convergence(v, 0) IMPLIES
+    convergence(u, 0)
+
+% Eq. 6.1.9: the terms of the bounded increasing weighted sum tend to 0,
+% and with the uniform gap of min_gap_relaxed so do the squared residuals
+kacz_L_sqr_to_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    convergence(LAMBDA(j: nat): kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b), 0)
+
+kacz_L_to_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    convergence(LAMBDA(j: nat): kacz_L_relaxed(n)(j, A, x0, b), 0)
+
+kacz_weighted_L_sqr_bound_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), j: nat):
+    0 <= sqr_v(row(A, mod(j + 1, n))) * kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b) AND
+    sqr_v(row(A, mod(j + 1, n))) * kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b) <=
+      2 * (kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b))
+
+cnv_seq_scal2: LEMMA
+  FORALL(u: sequence[real], c: posreal):
+    convergence(u, 0) IMPLIES convergence(LAMBDA(j: nat): c * u(j), 0)
+
+kacz_weighted_L_sqr_to_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    convergence(LAMBDA(j: nat): sqr_v(row(A, mod(j + 1, n))) * kacz_L_relaxed(n)(j, A, x0, b) * kacz_L_relaxed(n)(j, A, x0, b), 0)
+
+% The squared step lengths ||a||^2 L^2 tend to 0
+kacz_itr_step_drift_to_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    convergence(LAMBDA(j: nat): sqr_v(kacz_itr_relaxed(n)(j + 1, A, x0, b) - kacz_itr_relaxed(n)(j, A, x0, b)), 0)
+
+% Shifting a convergent epoch subsequence by m steps keeps its limit
+kacz_itr_shift_converges_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n), m: nat):
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L) IMPLIES
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n + m, A, x0, b), L)
+
+%-- The limit solves the system -------------------------------------------
+
+% kacz_L_relaxed with the infix * written as rvec_dot
+kacz_L_dot_form_relaxed: LEMMA
+  FORALL(n: posnat, j: nat, A: nonzero_row_matrix(n), (x0, b: vecN(n))):
+    kacz_L_relaxed(n)(j, A, x0, b) =
+      rvec_dot(row(A, mod(j + 1, n)), kacz_itr_relaxed(n)(j, A, x0, b)) + at(b, mod(j + 1, n))
+
+% The residuals of row mod(t, n) along a shifted epoch subsequence tend
+% to 0, as a subsequence of kacz_L_relaxed
+kacz_L_shift_to_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, t: {tt: posnat | tt <= n}):
+    convergence(LAMBDA(K: nat): kacz_L_relaxed(n)(s(K) * n + t - 1, A, x0, b), 0)
+
+kacz_L_row_shift_form_relaxed: LEMMA
+  FORALL(n: posnat, A: nonzero_row_matrix(n), (x0, b: vecN(n)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, t: {tt: posnat | tt <= n}):
+    (LAMBDA(K: nat): rvec_dot(row(A, mod(t,n)), kacz_itr_relaxed(n)(s(K) * n + t - 1, A, x0, b)) + at(b, mod(t,n))) =
+    (LAMBDA(K: nat): kacz_L_relaxed(n)(s(K) * n + t - 1, A, x0, b))
+
+kacz_transition_residual_zero_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n), t: {tt: posnat | tt <= n}):
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L) IMPLIES
+    rvec_dot(row(A, mod(t,n)), L) + at(b, mod(t,n)) = 0
+
+% Every equation holds at the limit L of an epoch subsequence
+kacz_row_residual_zero_at_L_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n), i: below(n)):
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L) IMPLIES
+    rvec_dot(row(A, i), L) + at(b, i) = 0
+
+% Dividing equation i by ||a_i|| gives its normalized form (linear_system_def)
+kacz_raw_residual_implies_normalized: LEMMA
+  FORALL(n: posnat, A: nonzero_row_matrix(n), b, x: vecN(n), i: below(n)):
+    rvec_dot(row(A, i), x) + at(b, i) = 0 IMPLIES
+    rvec_dot(normalize(n)(row(A, i)), x) + scaled_b(n)(A, b, i) = 0
+
+kacz_accumulation_point_solves_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n)):
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L) IMPLIES
+    solves?(n)(A, b)(L)
+
+kacz_accumulation_point_is_x_goal_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b)),
+         s: {ss: sequence[nat] | strict_increasing?(ss)}, L: vecN(n)):
+    unique_solution?(n)(A, b) AND
+    convergence?(n)(LAMBDA(K: nat): kacz_itr_relaxed(n)(s(K) * n, A, x0, b), L) IMPLIES
+    L = x_goal
+
+%-- Main theorem ----------------------------------------------------------
+
+% From the epoch subsequence to the whole sequence, since the squared
+% error is nonincreasing
+kaczmarz_convergence_relaxed: LEMMA
+  FORALL(n: posnat, A: (relaxed_ok?(n)), (x0, b: vecN(n)), x_goal: (solves?(n)(A,b))):
+    unique_solution?(n)(A, b) IMPLIES
+    convergence?(n)(kacz_itr_seq_relaxed(n)(A, x0, b), x_goal)
+
+%________________________________________________________
+% "In the beginning of the year 1665 I found the method of
+%  approximating Series and the Rule for reducing any dignity of any
+%  Binomial into such a series."
+%                                                - Isaac Newton
+
+  % ~The End~ %
+  END kaczmarz_relaxed

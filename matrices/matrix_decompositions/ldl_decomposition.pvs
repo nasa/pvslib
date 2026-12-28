@@ -1,0 +1,267 @@
+ldl_decomposition: THEORY  % Hello
+%-------------------------------------------------------------------------
+% The LDL^T factorization of a square matrix A, computed column by column:
+% L(n)(A) is unit lower triangular and D(n)(A) is the vector of pivots,
+%   d_j  = a_jj - sum_{k<j} l_jk^2 d_k,
+%   l_ij = (a_ij - sum_{k<j} l_ik l_jk d_k) / d_j   (i > j).
+% For symmetric A whose pivots are all nonzero, A = L diag(D) L^T.
+%   Main result: ldl_reconstruction
+%   Proof:       entry (i,j) of L diag(D) L^T is sum_k l_ik l_jk d_k; for
+%                i >= j the terms k > j vanish, which leaves the recurrence.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     08/22/26
+% Last Update: 11/12/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING rmat_classes
+
+%-- Replacing a column ----------------------------------------------------
+
+% M with column j replaced by w (entries of w beyond its length read as 0).
+ldl_update_col(M: rmat, j: nat, w: rvec): rmat =
+    makematrix(nrows(M), ncols(M),
+      LAMBDA (r: below(nrows(M)))(c: below(ncols(M))):
+        IF c = j THEN (IF r < length(w) THEN at(w, r) ELSE 0 ENDIF) ELSE at(M, r, c) ENDIF)
+
+at_ldl_update_col_same: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c = j AND r < length(w) IMPLIES at(ldl_update_col(M, j, w), r, c) = at(w, r)
+
+at_ldl_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, r: below(nrows(M)), c: below(ncols(M))):
+      c /= j IMPLIES at(ldl_update_col(M, j, w), r, c) = at(M, r, c)
+
+nrows_ldl_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): nrows(ldl_update_col(M, j, w)) = nrows(M)
+
+ncols_ldl_update_col: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec): ncols(ldl_update_col(M, j, w)) = ncols(M)
+
+col_ldl_update_col_same: LEMMA
+    FORALL (M: rmat, j: below(ncols(M)), w: vecN(nrows(M))): col(ldl_update_col(M, j, w), j) = w
+
+col_ldl_update_col_other: LEMMA
+    FORALL (M: rmat, j: nat, w: rvec, c: below(ncols(M))):
+      c /= j IMPLIES col(ldl_update_col(M, j, w), c) = col(M, c)
+
+%-- Helper facts ----------------------------------------------------------
+
+real_div_cancel: LEMMA
+    FORALL (x: real, y: real): x /= 0 IMPLIES x * (y / x) = y
+
+col_diag_mat: LEMMA
+    FORALL (n: posnat, d: rvecN(n), k: below(n)):
+      col(diag_mat(n)(d), k) = rvec_scale(at(d, k), std_basis(n)(k))
+
+%-- Correction sum --------------------------------------------------------
+
+% sum_{k<r} L(i,k) L(j,k) D(k), the term subtracted from A(i,j); terms
+% outside the shapes of L and D are skipped.
+ldl_dot_sum(L: rmat, D: rvec, i: nat, j: nat, r: nat): RECURSIVE real =
+    IF r = 0 THEN 0
+    ELSIF r - 1 >= ncols(L) OR i >= nrows(L) OR j >= nrows(L) OR r - 1 >= length(D) THEN
+      ldl_dot_sum(L, D, i, j, r - 1)
+    ELSE ldl_dot_sum(L, D, i, j, r - 1) + at(L, i, r - 1) * at(L, j, r - 1) * at(D, r - 1)
+    ENDIF
+  MEASURE r
+
+ldl_dot_sum_step: LEMMA
+    FORALL (L: rmat, D: rvec, i: nat, j: nat, r: nat):
+      r < ncols(L) AND i < nrows(L) AND j < nrows(L) AND r < length(D) IMPLIES
+      ldl_dot_sum(L, D, i, j, r + 1) = ldl_dot_sum(L, D, i, j, r) + at(L, i, r) * at(L, j, r) * at(D, r)
+
+ldl_dot_sum_commutative: LEMMA
+    FORALL (r: nat):
+      FORALL (L: rmat, D: rvec, i: nat, j: nat): ldl_dot_sum(L, D, i, j, r) = ldl_dot_sum(L, D, j, i, r)
+
+entry_lower_triangular_zero: LEMMA
+    FORALL (M: rmat | is_lower_triangular?(M), i: below(nrows(M)), j: below(ncols(M))):
+      i < j IMPLIES at(M, i, j) = 0
+
+% For lower triangular L the terms with k > j are zero.
+ldl_dot_sum_tail_zero_by_gap: LEMMA
+    FORALL (gap: nat):
+      FORALL (L: rmat, D: rvec, i: nat, j: nat | is_lower_triangular?(L) AND nrows(L) = ncols(L)):
+        j + 1 + gap <= ncols(L) IMPLIES
+        ldl_dot_sum(L, D, i, j, j + 1 + gap) = ldl_dot_sum(L, D, i, j, j + 1)
+
+entry_rmat_mult_diag: LEMMA
+    FORALL (n: posnat, M: rmat | nrows(M) = n AND ncols(M) = n, d: rvecN(n), i: below(nrows(M)), k: below(n)):
+      at(rmat_mult(M, diag_mat(n)(d)), i, k) = at(M, i, k) * at(d, k)
+
+% The first r terms of the dot product that gives entry (i,j) of
+% L diag(D) L^T.
+rmat_LDLt_entry_prefix: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, Lm: rmat | nrows(Lm) = n AND ncols(Lm) = n, Dv: rvecN(n), i, j: below(n)):
+        r <= n IMPLIES
+        init_rvec_dot(row(rmat_mult(Lm, diag_mat(n)(Dv)), i), row(Lm, j), r) =
+          ldl_dot_sum(Lm, Dv, i, j, r)
+
+rmat_LDLt_entry_formula: LEMMA
+    FORALL (n: posnat, Lm: rmat | nrows(Lm) = n AND ncols(Lm) = n, Dv: rvecN(n), i, j: below(n)):
+      at(rmat_mult(rmat_mult(Lm, diag_mat(n)(Dv)), rmat_transpose(Lm)), i, j) =
+        ldl_dot_sum(Lm, Dv, i, j, n)
+
+%-- Column-by-column construction -----------------------------------------
+
+ldl_state(n: posnat): TYPE = [# L: rmat, D: rvec #]
+
+% The state after the first j columns: columns 0..j-1 of L and entries
+% 0..j-1 of D are final, the other columns are those of I, the other
+% entries 0.
+ldl_build(n: posnat)(A: rmat | nrows(A) = n AND ncols(A) = n)(j: upto(n)): RECURSIVE ldl_state(n) =
+    IF j = 0 THEN (# L := identity_matrix(n), D := zero_vecN(n) #)
+    ELSE LET prev = ldl_build(n)(A)(j - 1),
+             Dj = at(A, j - 1, j - 1) - ldl_dot_sum(prev`L, prev`D, j - 1, j - 1, j - 1),
+             Lcol = (LAMBDA (i: below(n)):
+                       IF i < j - 1 THEN 0
+                       ELSIF i = j - 1 THEN 1
+                       ELSIF Dj = 0 THEN 0
+                       ELSE (at(A, i, j - 1) - ldl_dot_sum(prev`L, prev`D, i, j - 1, j - 1)) / Dj
+                       ENDIF)
+         IN (# L := ldl_update_col(prev`L, j - 1, makevec(n, Lcol)),
+               D := makevec(n, LAMBDA (k: below(n)):
+                                 IF k = j - 1 THEN Dj
+                                 ELSIF k >= length(prev`D) THEN 0
+                                 ELSE at(prev`D, k)
+                                 ENDIF) #)
+    ENDIF
+  MEASURE j
+
+nrows_ncols_ldl_build: LEMMA
+    FORALL (j: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+        j <= n IMPLIES
+          nrows(ldl_build(n)(A)(j)`L) = n AND ncols(ldl_build(n)(A)(j)`L) = n AND
+          length(ldl_build(n)(A)(j)`D) = n
+
+ldl_build_step_D: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      LET prev = ldl_build(n)(A)(j),
+          Dj = at(A, j, j) - ldl_dot_sum(prev`L, prev`D, j, j, j)
+      IN ldl_build(n)(A)(j + 1)`D =
+           makevec(n, LAMBDA (k: below(n)):
+                         IF k = j THEN Dj
+                         ELSIF k >= length(prev`D) THEN 0
+                         ELSE at(prev`D, k)
+                         ENDIF)
+
+ldl_build_step_L: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      LET prev = ldl_build(n)(A)(j),
+          Dj = at(A, j, j) - ldl_dot_sum(prev`L, prev`D, j, j, j)
+      IN ldl_build(n)(A)(j + 1)`L =
+           ldl_update_col(prev`L, j,
+             makevec(n, LAMBDA (i: below(n)):
+                           IF i < j THEN 0
+                           ELSIF i = j THEN 1
+                           ELSIF Dj = 0 THEN 0
+                           ELSE (at(A, i, j) - ldl_dot_sum(prev`L, prev`D, i, j, j)) / Dj
+                           ENDIF))
+
+% Entry c of D and column c of L do not change after step c + 1.
+entry_ldl_build_D_step_preserved: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n), c: below(n)):
+      c /= j IMPLIES at(ldl_build(n)(A)(j + 1)`D, c) = at(ldl_build(n)(A)(j)`D, c)
+
+entry_ldl_build_D_stable_by_gap: LEMMA
+    FORALL (k: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, c: below(n)):
+        c + 1 + k <= n IMPLIES
+        at(ldl_build(n)(A)(c + 1 + k)`D, c) = at(ldl_build(n)(A)(c + 1)`D, c)
+
+entry_ldl_build_D_stable: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, c: below(n), j: upto(n)):
+      c < j IMPLIES at(ldl_build(n)(A)(j)`D, c) = at(ldl_build(n)(A)(c + 1)`D, c)
+
+entry_ldl_build_L_step_preserved: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n), c: below(n), r: below(n)):
+      c /= j IMPLIES at(ldl_build(n)(A)(j + 1)`L, r, c) = at(ldl_build(n)(A)(j)`L, r, c)
+
+entry_ldl_build_L_stable_by_gap: LEMMA
+    FORALL (k: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, c: below(n), r: below(n)):
+        c + 1 + k <= n IMPLIES
+        at(ldl_build(n)(A)(c + 1 + k)`L, r, c) = at(ldl_build(n)(A)(c + 1)`L, r, c)
+
+entry_ldl_build_L_stable: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, c: below(n), r: below(n), j: upto(n)):
+      c < j IMPLIES at(ldl_build(n)(A)(j)`L, r, c) = at(ldl_build(n)(A)(c + 1)`L, r, c)
+
+%-- Factors L and D -------------------------------------------------------
+
+L(n: posnat)(A: rmat | nrows(A) = n AND ncols(A) = n): rmat = ldl_build(n)(A)(n)`L
+
+D(n: posnat)(A: rmat | nrows(A) = n AND ncols(A) = n): rvec = ldl_build(n)(A)(n)`D
+
+ldl_well_defined?(n: posnat)(A: rmat | nrows(A) = n AND ncols(A) = n): bool =
+    FORALL (j: below(n)): at(D(n)(A), j) /= 0
+
+nrows_L: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n): nrows(L(n)(A)) = n
+
+ncols_L: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n): ncols(L(n)(A)) = n
+
+length_D: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n): length(D(n)(A)) = n
+
+entry_L_diag: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)): at(L(n)(A), j, j) = 1
+
+entry_L_upper_zero: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      i < j IMPLIES at(L(n)(A), i, j) = 0
+
+ldl_L_lower_triangular: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n): is_lower_triangular?(L(n)(A))
+
+% The first r <= m terms read only columns of L and entries of D that are
+% final at step m.
+ldl_dot_sum_final_agrees: LEMMA
+    FORALL (r: nat):
+      FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, m: upto(n), i, j: below(n)):
+        r <= m IMPLIES
+        ldl_dot_sum(ldl_build(n)(A)(m)`L, ldl_build(n)(A)(m)`D, i, j, r) =
+          ldl_dot_sum(L(n)(A), D(n)(A), i, j, r)
+
+% The recurrences of the construction, in terms of the final L and D.
+entry_D: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, j: below(n)):
+      at(D(n)(A), j) = at(A, j, j) - ldl_dot_sum(L(n)(A), D(n)(A), j, j, j)
+
+entry_L_lower: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      i > j AND at(D(n)(A), j) /= 0 IMPLIES
+      at(L(n)(A), i, j) * at(D(n)(A), j) = at(A, i, j) - ldl_dot_sum(L(n)(A), D(n)(A), i, j, j)
+
+%-- Main theorem ----------------------------------------------------------
+
+ldl_reconstruction_entry_lower_or_diag: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      is_symmetric?(A) AND ldl_well_defined?(n)(A) AND i >= j IMPLIES
+      at(A, i, j) = ldl_dot_sum(L(n)(A), D(n)(A), i, j, n)
+
+ldl_reconstruction_entry: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n, i, j: below(n)):
+      is_symmetric?(A) AND ldl_well_defined?(n)(A) IMPLIES
+      at(A, i, j) = ldl_dot_sum(L(n)(A), D(n)(A), i, j, n)
+
+ldl_reconstruction: LEMMA
+    FORALL (n: posnat, A: rmat | nrows(A) = n AND ncols(A) = n):
+      is_symmetric?(A) AND ldl_well_defined?(n)(A) IMPLIES
+      A = rmat_mult(rmat_mult(L(n)(A), diag_mat(n)(D(n)(A))), rmat_transpose(L(n)(A)))
+
+%________________________________________________________
+% "It may be observed of mathematicians that they only meddle with
+%  such things as are certain, passing by those that are doubtful and
+%  unknown."
+%                                                - Isaac Barrow
+
+  % ~The End~ %
+END ldl_decomposition

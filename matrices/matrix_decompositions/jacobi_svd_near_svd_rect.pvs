@@ -1,0 +1,74 @@
+jacobi_svd_near_svd_rect[n: posnat]: THEORY  % Salut
+%-------------------------------------------------------------------------
+% The theorem of jacobi_svd_near_svd for every m x n matrix A with m >= n:
+% the diagonal matrix S of the limits of the S(k) is the S of a thin SVD
+% A = U S V^T, and for every eps > 0, from some sweep on, the iterate is
+% within eps of a thin SVD with this S, column by column for V(k) and for
+% the columns of U(k) = svd_approx_U_rect(A, k) with a positive singular
+% value.
+%   Main result: jacobi_svd_near_svd_rect
+%   Proof:       A = Q B with Q^T Q = I and B square (svd_split); the
+%                iteration on A is Q times that on B, an SVD of B gives the
+%                thin SVD (Q U, S, V) of A, and multiplication by Q
+%                preserves the distances of the columns.
+%-------------------------------------------------------------------------
+% Written by:  J. Tanner Slagel, NASA,
+%              using LLM assistants (see README.md)
+% Created:     11/05/26
+% Last Update: 11/05/26
+%-----     %
+  BEGIN
+%     -----%
+
+IMPORTING jacobi_svd_near_svd[n]
+IMPORTING jacobi_svd_convergence_rect[n]
+
+%-- Definitions -----------------------------------------------------------
+
+% (U, S, V) is a thin SVD of the m x n matrix A.
+svd_rect_of?(A: rmat | ncols(A) = n)(U: rmat | ncols(U) = n, S, V: square_mat(n)): bool =
+    nrows(U) = nrows(A) AND is_orthonormal_cols?(U) AND rect_diagonal_nonneg?(S) AND
+    is_orthogonal?(V) AND rmat_mult(rmat_transpose(V), V) = identity_matrix(n) AND
+    A = rmat_mult(rmat_mult(U, S), rmat_transpose(V))
+
+% At sweep k, the iterate is within eps of a thin SVD with singular values S.
+near_svd_rect?(A: rmat | ncols(A) = n, S: square_mat(n), k: nat, eps: posreal): bool =
+    EXISTS (U: rmat | nrows(U) = nrows(A) AND ncols(U) = n, V: square_mat(n)):
+      svd_rect_of?(A)(U, S, V) AND
+      (FORALL (j: below(n)):
+         rvec_norm(col(V_iterate_colcyclic(A, k), j) - col(V, j)) < eps) AND
+      (FORALL (j: below(n)):
+         at(S, j, j) > 0 IMPLIES
+         rvec_norm(col(svd_approx_U_rect(A, k), j) - col(U, j)) < eps)
+
+%-- Multiplication by a matrix with orthonormal columns -------------------
+
+svd_rect_mult: LEMMA
+    FORALL (Q: orthomat, B, U, S, V: square_mat(n)):
+      svd_of?(B)(U, S, V) IMPLIES svd_rect_of?(rmat_mult(Q, B))(rmat_mult(Q, U), S, V)
+
+col_mult_dist: LEMMA
+    FORALL (Q: orthomat, X, Y: square_mat(n), j: below(n)):
+      rvec_norm(col(rmat_mult(Q, X), j) - col(rmat_mult(Q, Y), j)) =
+        rvec_norm(col(X, j) - col(Y, j))
+
+%-- Main theorem ----------------------------------------------------------
+
+jacobi_svd_near_svd_rect: THEOREM
+    FORALL (m: posnat | m >= n, A: rmat | nrows(A) = m AND ncols(A) = n):
+      EXISTS (S: square_mat(n)):
+        (EXISTS (U: rmat | ncols(U) = n, V: square_mat(n)): svd_rect_of?(A)(U, S, V)) AND
+        (FORALL (k: nat):
+           A = rmat_mult(rmat_mult(svd_approx_U_rect(A, k), svd_approx_S(A, k)),
+                         rmat_transpose(V_iterate_colcyclic(A, k)))) AND
+        (FORALL (i, j: below(n)):
+           convergence((LAMBDA (k: nat): at(svd_approx_S(A, k), i, j)), at(S, i, j))) AND
+        (FORALL (eps: posreal):
+           EXISTS (K: nat): FORALL (k: nat): k >= K IMPLIES near_svd_rect?(A, S, k, eps))
+
+%________________________________________________________
+% "Pure mathematics is, in its way, the poetry of logical ideas."
+%                                                - Albert Einstein
+
+  % ~The End~ %
+  END jacobi_svd_near_svd_rect
